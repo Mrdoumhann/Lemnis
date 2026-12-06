@@ -444,6 +444,13 @@ export default class GnomeCanvasExtension extends Extension {
 
     // Each part is undone on its own: one that fails must not leave the
     // others, least of all the windows' transforms and GNOME's own settings.
+    //
+    // Lemnis stays on while the screen is locked (the unlock-dialog session
+    // mode): turning it off would undo the canvas and heap every window in one
+    // place at each lock, losing where they were. While locked it shows nothing
+    // and does nothing: its keybindings work only in Shell.ActionMode.NORMAL,
+    // the dock gives GNOME's top bar back (Main.sessionMode 'updated'), and the
+    // canvas is behind the lock screen.
     disable() {
         const step = (what, undo) => {
             try {
