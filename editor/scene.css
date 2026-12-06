@@ -1,0 +1,128 @@
+/* Where things stand in the scene, and their shapes where GNOME or the dock's
+   code would give them. No theme colour is set here: they come from
+   themeCss(), menuCss() and gtkCss(), as in Lemnis. */
+#scene {
+    position: absolute; top: 0; left: 0; width: 1600px; height: 1000px;
+    transform-origin: 0 0; overflow: hidden; border-radius: 6px; font-size: 13px;
+}
+/* St draws a border wherever it has a width. */
+#scene * { box-sizing: border-box; border-style: solid; border-width: 0; }
+#scene > .abs, #scene .abs { position: absolute; }
+#scene .row { display: flex; align-items: center; gap: 8px; }
+#scene .col { display: flex; flex-direction: column; gap: 8px; }
+#scene .grow { flex: 1; min-width: 0; }
+#scene .caption {
+    position: absolute; font-size: 11px; padding: 1px 7px; border-radius: 4px;
+    background: rgba(0, 0, 0, 0.65); color: #fff; z-index: 5;
+}
+#scene .center { text-align: center; justify-content: center; }
+
+/* A GNOME app. Colours: the variables gtkCss() writes. */
+#scene .gtk {
+    border-radius: 14px; overflow: hidden; display: flex;
+    background: var(--window-bg-color); color: var(--window-fg-color);
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45);
+}
+#scene .gtk .side {
+    width: 150px; padding: 10px 8px; background: var(--sidebar-bg-color);
+    color: var(--sidebar-fg-color); border-right-width: 1px;
+    border-color: rgba(0, 0, 0, 0.25);
+}
+#scene .gtk .side div { padding: 6px 10px; border-radius: 8px; }
+#scene .gtk .side .on { background: color-mix(in srgb, currentColor 12%, transparent); }
+#scene .gtk .bar {
+    background: var(--headerbar-bg-color); color: var(--headerbar-fg-color);
+    padding: 9px 14px; font-weight: bold;
+}
+#scene .gtk .body { padding: 14px 18px; gap: 10px; }
+#scene .gtk .view {
+    background: var(--view-bg-color); color: var(--view-fg-color);
+    border-radius: 9px; padding: 10px 12px; font-family: "Adwaita Mono", monospace;
+    font-size: 12px;
+}
+#scene .gtk .card {
+    background: var(--card-bg-color); color: var(--card-fg-color);
+    border-radius: 12px; padding: 10px 14px;
+}
+#scene .gtk .btn {
+    padding: 6px 16px; border-radius: 9px; font-weight: bold;
+    background: color-mix(in srgb, currentColor 10%, transparent);
+}
+#scene .gtk .btn.suggested {
+    background: var(--accent-bg-color); color: var(--accent-fg-color);
+}
+#scene .gtk .link { color: var(--accent-color); text-decoration: underline; }
+#scene .gtk .switch {
+    width: 42px; height: 22px; border-radius: 11px; background: var(--accent-bg-color);
+    position: relative;
+}
+#scene .gtk .switch::after {
+    content: ""; position: absolute; right: 3px; top: 3px; width: 16px; height: 16px;
+    border-radius: 8px; background: var(--accent-fg-color);
+}
+#scene .gtk .popover {
+    position: absolute; background: var(--popover-bg-color); color: var(--popover-fg-color);
+    border-radius: 12px; padding: 6px; width: 150px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+#scene .gtk .popover div { padding: 5px 10px; }
+
+/* GNOME's menus. Colours: menuCss(), put on by scene.js. */
+#scene .gmenu { border-radius: 18px; padding: 12px; }
+#scene .gmenu > * { flex: none; }
+#scene .window-menu-box { border-radius: 14px; padding: 6px; width: 190px; }
+#scene .item { padding: 6px 12px; border-radius: 9px; }
+#scene .sep { height: 1px; margin: 4px 8px; }
+#scene .toggle { border-radius: 999px; padding: 9px 14px; font-weight: bold; }
+#scene .round {
+    width: 34px; height: 34px; border-radius: 17px; display: flex;
+    align-items: center; justify-content: center;
+}
+#scene .slider { height: 5px; border-radius: 3px; flex: 1; overflow: hidden; }
+#scene .slider i { display: block; height: 100%; width: 62%; }
+#scene .msg { border-radius: 14px; padding: 9px 12px; }
+#scene .msg b { display: block; }
+#scene .gswitch { width: 40px; height: 22px; border-radius: 11px; position: relative; }
+#scene .gswitch::after {
+    content: ""; position: absolute; top: 3px; width: 16px; height: 16px;
+    border-radius: 8px; background: #fff; left: 3px;
+}
+#scene .gswitch.checked::after { left: 21px; }
+#scene .days { display: grid; grid-template-columns: repeat(7, 32px); gap: 2px; justify-content: center; }
+#scene .days span {
+    height: 28px; border-radius: 14px; display: flex; align-items: center;
+    justify-content: center; font-size: 12px;
+}
+
+/* The dock, as lib/dock lays it out; its boxes are styled by its code. */
+#scene .gnome-canvas-column { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+#scene .gnome-canvas-column .gnome-canvas-card { padding: 10px 12px; }
+#scene .gnome-canvas-column .gnome-canvas-tile {
+    height: 66px; padding: 6px 2px; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 3px; font-size: 11px;
+    overflow: hidden; white-space: nowrap;
+}
+#scene .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+#scene .appicon { width: 28px; height: 28px; border-radius: 8px; background: #6b6b75; }
+#scene .gnome-canvas-bar { height: 6px; overflow: hidden; }
+#scene .gnome-canvas-bar-fill { height: 100%; }
+#scene .panel-button { padding: 5px 10px; border-radius: 999px; }
+#scene .gnome-canvas-handle { width: 16px; height: 56px; }
+#scene canvas { display: block; }
+#scene .gnome-canvas-launcher { width: 470px; display: flex; flex-direction: column; }
+#scene .gnome-canvas-launcher-app { text-align: center; width: 100%; }
+#scene .gnome-canvas-menu .popup-menu-content { border-radius: 12px; padding: 6px; width: 175px; }
+#scene .gnome-canvas-menu .popup-menu-item { padding: 6px 12px; border-radius: 8px; }
+#scene .gnome-canvas-size-screen { width: 30px; height: 20px; position: relative; }
+#scene .gnome-canvas-size-part { position: absolute; left: 5px; top: 3px; width: 18px; height: 12px; }
+#scene .gnome-canvas-group-title { height: 28px; display: flex; align-items: center; }
+#scene .strip { display: flex; height: 16px; border-radius: 6px; overflow: hidden; }
+#scene .strip i { flex: 1; }
+
+/* The grid and the moving backgrounds. */
+#scene > .backdrop { position: absolute; left: 0; top: 0; width: 1600px; height: 1000px; }
+#stage > .backdrop { position: absolute; inset: 0; width: 100%; height: 100%; }
+#scene[hidden] { display: none; }
+#scene[data-view="dock"] > :not(.backdrop, .gnome-canvas-column, .gnome-canvas-handle) {
+    display: none !important;
+}

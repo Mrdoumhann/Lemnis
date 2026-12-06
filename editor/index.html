@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lemnis theme editor</title>
+<link rel="stylesheet" href="/editor/editor.css">
+<link rel="stylesheet" href="/editor/scene.css">
+<style id="theme-css"></style>
+</head>
+<body>
+<aside id="left">
+    <h1 id="title">Lemnis themes</h1>
+    <h2><span id="saved-title">Saved</span> <span id="saved-count"></span></h2>
+    <p class="note" id="saved-note">These are Lemnis’s themes, in this order, with Custom after them.</p>
+    <ul id="saved"></ul>
+    <h2 id="sources-title">Start from</h2>
+    <input id="search" type="search" placeholder="Search starting points">
+    <ul id="sources"></ul>
+</aside>
+<main>
+    <header>
+        <input id="name" aria-label="Theme name" maxlength="40">
+        <span id="state"></span>
+        <button id="save" class="primary" title="Ctrl+S">Save</button>
+        <button id="save-copy">Save as copy</button>
+        <button id="revert">Revert</button>
+        <button id="undo" title="Ctrl+Z">Undo</button>
+        <button id="custom" title="Look at it on the real desktop">Copy to Custom</button>
+    </header>
+    <div id="message" role="status"></div>
+    <div id="stage"><div id="scene"></div></div>
+    <footer>A likeness, not GNOME itself: the colours come from Lemnis’s own colour code,
+        shapes, shadows and fonts are only close. Check a theme you like on the real
+        desktop.</footer>
+</main>
+<aside id="right">
+    <div id="controls"></div>
+    <h2>Contrast</h2>
+    <p class="note">For information. Saving is never blocked.</p>
+    <ul id="readings"></ul>
+</aside>
+<script type="module" src="/editor/editor.js"></script>
+</body>
+</html>

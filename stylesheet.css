@@ -1,0 +1,752 @@
+/* Shapes and sizes. The colours come from the theme: lib/themeCss.js. Only
+   GNOME's warnings about being seen or heard, and the black welcome screen,
+   keep colours of their own. */
+.gnome-canvas-apps {
+    spacing: 0;
+    padding: 0 6px;
+}
+
+.gnome-canvas-app {
+    padding: 0 5px;
+    border-radius: 8px;
+}
+.gnome-canvas-app-dot {
+    width: 4px;
+    height: 4px;
+    border-radius: 2px;
+    margin-top: 1px;
+}
+.gnome-canvas-app-dot-edge {
+    margin-top: 0;
+}
+.gnome-canvas-disk-icon {
+    spacing: 2px;
+}
+.gnome-canvas-app-dot.gnome-canvas-in-use {
+    width: 14px;
+}
+.gnome-canvas-launcher {
+    border-width: 1px;
+    border-radius: 18px;
+    padding: 18px 24px;
+    spacing: 14px;
+}
+.gnome-canvas-launcher-search {
+    padding: 10px 14px;
+    border-radius: 12px;
+    font-size: 15px;
+}
+.gnome-canvas-launcher-app {
+    padding: 12px 4px;
+    border-radius: 12px;
+    font-size: 12px;
+}
+
+.gnome-canvas-launcher-app StBoxLayout {
+    spacing: 6px;
+}
+.gnome-canvas-group-title {
+    border-radius: 12px 12px 0 0;
+    padding: 0 6px 0 12px;
+    spacing: 2px;
+    font-weight: bold;
+}
+
+.gnome-canvas-group-button {
+    padding: 5px;
+    border-radius: 6px;
+}
+
+.gnome-canvas-minimap {
+    border-radius: 10px;
+}
+.gnome-canvas-welcome {
+    background-color: #000000;
+}
+.gnome-canvas-welcome-box {
+    spacing: 48px;
+}
+.gnome-canvas-welcome-button {
+    padding: 12px 32px;
+    border-radius: 999px;
+    font-size: 15px;
+    font-weight: bold;
+    color: #ffffff;
+    background-color: #262626;
+}
+.gnome-canvas-toast {
+    padding: 10px 18px;
+    border-radius: 12px;
+}
+.gnome-canvas-size-badge {
+    spacing: 10px;
+    padding: 8px 14px 8px 10px;
+    border-radius: 10px;
+    font-weight: bold;
+}
+.gnome-canvas-size-screen {
+    border-width: 1px;
+    border-radius: 4px;
+}
+.gnome-canvas-size-part {
+    border-radius: 2px;
+}
+.gnome-canvas-selection-band {
+    border-width: 1px;
+}
+.gnome-canvas-selected {
+    border-width: 2px;
+    border-radius: 6px;
+}
+.gnome-canvas-pin {
+    width: 24px;
+    height: 24px;
+    border-radius: 13px;
+    padding: 0;
+}
+.gnome-canvas-pin StIcon {
+    icon-size: 16px;
+}
+
+.gnome-canvas-swatches {
+    spacing: 8px;
+}
+.gnome-canvas-swatch {
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    border-width: 1px;
+}
+
+/* The dock on the right */
+/* The dock's column, and what is left of it when closed. */
+.gnome-canvas-column {
+    border-left-width: 1px;
+    border-left-width: 1px;
+}
+
+.gnome-canvas-header {
+    padding: 6px 0;
+}
+
+/* GNOME's top bar buttons, moved into the dock, in a card like any other. Its
+   theme only styles them inside the bar. In em: the dock sets the font size
+   from the icon size, which is 16px at 13px. */
+.gnome-canvas-tray {
+    spacing: 4px;
+    font-weight: bold;
+}
+
+.gnome-canvas-extras {
+    spacing: 2px;
+}
+
+/* Every button alike. The dock rounds their corners as it does its boxes. */
+.gnome-canvas-tray .panel-button {
+    margin: 0;
+    -natural-hpadding: 0.46em;
+    -minimum-hpadding: 0.31em;
+    min-height: 2.15em;
+}
+
+.gnome-canvas-tray .panel-status-indicators-box {
+    spacing: 0.62em;
+}
+
+/* As high as the sharing badge, in whichever row it stands. Only the button's
+   own box: each indicator inside has the same class. */
+.gnome-canvas-tray .panel-button > .panel-status-indicators-box {
+    padding: 0.23em 0;
+}
+
+/* Every button's icons alike: some have no class GNOME would size them by. */
+.gnome-canvas-tray .panel-button StIcon,
+.gnome-canvas-tray .system-status-icon {
+    icon-size: 1.231em;
+}
+
+.gnome-canvas-tray .system-status-icon {
+    padding: 0.23em 0;
+}
+
+/* GNOME's own warning colours: someone can see or hear you. */
+.gnome-canvas-tray .privacy-indicator {
+    color: #ff7800;
+}
+
+.gnome-canvas-tray .panel-button.screen-sharing-indicator,
+.gnome-canvas-tray .panel-button.screen-recording-indicator {
+    color: #fafafb;
+    /* The colour reaches past the icons. Above and below that is done by the
+       box inside: GNOME takes a panel button's height from it alone. */
+    -natural-hpadding: 0.62em;
+    -minimum-hpadding: 0.46em;
+}
+
+.gnome-canvas-tray .panel-button.screen-sharing-indicator StBoxLayout,
+.gnome-canvas-tray .panel-button.screen-recording-indicator StBoxLayout {
+    spacing: 0.41em;
+    padding: 0.46em 0;
+}
+
+.gnome-canvas-tray .panel-button.screen-sharing-indicator {
+    background-color: #ff7800;
+}
+
+.gnome-canvas-tray .panel-button.screen-sharing-indicator:hover {
+    background-color: #ff9638;
+}
+
+.gnome-canvas-tray .panel-button.screen-recording-indicator {
+    background-color: #c01c28;
+}
+
+.gnome-canvas-tray .panel-button.screen-recording-indicator:hover {
+    background-color: #e13340;
+}
+
+.gnome-canvas-narrow .gnome-canvas-tray .panel-button {
+    -natural-hpadding: 0.15em;
+    -minimum-hpadding: 0;
+}
+
+.gnome-canvas-narrow .gnome-canvas-tray .panel-button.screen-sharing-indicator,
+.gnome-canvas-narrow .gnome-canvas-tray .panel-button.screen-recording-indicator {
+    -natural-hpadding: 0.46em;
+    -minimum-hpadding: 0.15em;
+}
+
+.gnome-canvas-narrow .gnome-canvas-tray .panel-button StBoxLayout {
+    spacing: 2px;
+}
+
+.gnome-canvas-narrow .gnome-canvas-tray .panel-status-indicators-box {
+    spacing: 0.46em;
+}
+.gnome-canvas-handle {
+    border-width: 1px;
+    border-radius: 8px 0 0 8px;
+}
+
+/* The edge towards the canvas, and the handle's rounded side. */
+.gnome-canvas-column.gnome-canvas-at-left {
+    border-right-width: 1px;
+    border-left-width: 0;
+    border-right-width: 1px;
+}
+.gnome-canvas-column.gnome-canvas-at-top {
+    border-bottom-width: 1px;
+    border-left-width: 0;
+    border-bottom-width: 1px;
+}
+.gnome-canvas-column.gnome-canvas-at-bottom {
+    border-top-width: 1px;
+    border-left-width: 0;
+    border-top-width: 1px;
+}
+
+.gnome-canvas-handle.gnome-canvas-at-left {
+    border-radius: 0 8px 8px 0;
+}
+
+.gnome-canvas-handle.gnome-canvas-at-top {
+    border-radius: 0 0 8px 8px;
+}
+
+.gnome-canvas-handle.gnome-canvas-at-bottom {
+    border-radius: 8px 8px 0 0;
+}
+
+/* The dock sets each card's padding and font size; the rest follows in em. */
+.gnome-canvas-card {
+    border-width: 1px;
+    border-radius: 12px;
+}
+.gnome-canvas-dim {
+    font-size: 0.92em;
+}
+
+.gnome-canvas-disks .gnome-canvas-dim {
+    font-size: 0.82em;
+}
+
+.gnome-canvas-clock-date {
+    font-size: 1em;
+    font-weight: bold;
+}
+
+.gnome-canvas-clock-time {
+    font-size: 4em;
+    font-weight: 200;
+    font-feature-settings: "tnum";
+}
+
+.gnome-canvas-disks {
+    spacing: 4px;
+}
+
+.gnome-canvas-row {
+    padding: 6px;
+    border-radius: 10px;
+}
+
+.gnome-canvas-row-content {
+    spacing: 10px;
+}
+
+.gnome-canvas-icon-button {
+    padding: 6px;
+    border-radius: 8px;
+}
+.gnome-canvas-bar {
+    border-radius: 3px;
+}
+.gnome-canvas-bar-fill {
+    border-radius: 3px;
+}
+
+.gnome-canvas-perf {
+    spacing: 10px;
+}
+
+.gnome-canvas-meter {
+    spacing: 4px;
+}
+
+.gnome-canvas-tile-content {
+    spacing: 4px;
+}
+
+.gnome-canvas-compact .gnome-canvas-clock-time {
+    font-size: 2.6em;
+}
+
+.gnome-canvas-compact .gnome-canvas-perf {
+    spacing: 6px;
+}
+
+.gnome-canvas-compact .gnome-canvas-meter {
+    spacing: 2px;
+}
+
+.gnome-canvas-compact .gnome-canvas-row {
+    padding: 3px 4px;
+}
+
+.gnome-canvas-narrow .gnome-canvas-clock-time {
+    font-size: 1.54em;
+    font-weight: 300;
+    text-align: center;
+}
+
+.gnome-canvas-narrow .gnome-canvas-dim {
+    font-size: 0.92em;
+}
+
+.gnome-canvas-narrow .gnome-canvas-row {
+    padding: 4px;
+}
+
+.gnome-canvas-narrow .gnome-canvas-perf {
+    spacing: 8px;
+}
+
+/* The strip along the top or bottom. */
+/* It is narrow as the narrow dock is, but only in height: along it there is
+   room, and the system buttons' icons stand apart. */
+.gnome-canvas-strip .gnome-canvas-tray .panel-button {
+    -natural-hpadding: 0.62em;
+    -minimum-hpadding: 0.31em;
+}
+
+.gnome-canvas-strip .gnome-canvas-tray .panel-button StBoxLayout {
+    spacing: 0.46em;
+}
+
+.gnome-canvas-strip .gnome-canvas-tray .panel-button .panel-status-indicators-box {
+    spacing: 0.85em;
+}
+
+.gnome-canvas-strip .gnome-canvas-header {
+    padding: 0 6px;
+}
+
+.gnome-canvas-strip .gnome-canvas-clock-time {
+    font-size: 1.38em;
+}
+
+.gnome-canvas-strip .gnome-canvas-clock-date {
+    font-size: 0.85em;
+}
+
+.gnome-canvas-strip .gnome-canvas-row {
+    padding: 1px 4px;
+}
+
+.gnome-canvas-strip .gnome-canvas-perf {
+    spacing: 8px;
+}
+
+.gnome-canvas-strip .gnome-canvas-meter {
+    spacing: 3px;
+}
+
+.gnome-canvas-strip .gnome-canvas-meter StLabel {
+    margin-right: 3px;
+}
+
+/* Where a dragged card would go. */
+.gnome-canvas-drop {
+    border-radius: 2px;
+}
+
+/* The performance card's popup. */
+.gnome-canvas-graphs {
+    width: 380px;
+    spacing: 14px;
+}
+
+.gnome-canvas-graph {
+    spacing: 4px;
+}
+.gnome-canvas-graph-note {
+    font-size: 0.85em;
+}
+
+.gnome-canvas-graph-value {
+    font-size: 0.9em;
+    font-feature-settings: "tnum";
+}
+
+/* App folders in the app menu. */
+.gnome-canvas-launcher-folder {
+    border-radius: 14px;
+    padding: 5px;
+}
+
+.gnome-canvas-launcher-folder-bar {
+    spacing: 10px;
+}
+.gnome-canvas-launcher-back {
+    padding: 7px 14px;
+    border-radius: 10px;
+}
+.gnome-canvas-launcher-folder-name {
+    padding: 7px 12px;
+    border-radius: 10px;
+    font-size: 15px;
+    font-weight: bold;
+}
+
+/* Widgets on the canvas. Colours are the theme's (themeCss.js); a note has
+   its own. */
+.gnome-canvas-widget {
+    border-radius: 14px;
+}
+.gnome-canvas-widget-bar {
+    border-radius: 14px 14px 0 0;
+    padding: 3px 4px 3px 12px;
+    /* With the buttons' padding, 12px between icons, as in the YouTube
+       widget's bar (apps/youtube.js). */
+    spacing: 4px;
+    font-size: 12px;
+    font-weight: bold;
+}
+.gnome-canvas-widget-button {
+    border-radius: 7px;
+    padding: 4px;
+}
+.gnome-canvas-widget-button StIcon {
+    /* As the YouTube widget's: 16px icons in 24px buttons, bars 30px tall. */
+    icon-size: 16px;
+}
+.gnome-canvas-widget-grip {
+    border-radius: 9px 0 13px 0;
+}
+.gnome-canvas-images {
+    border-radius: 14px;
+}
+.gnome-canvas-images-empty {
+    spacing: 12px;
+    padding: 16px;
+}
+.gnome-canvas-images-button {
+    border-radius: 99px;
+    padding: 8px;
+    margin: 8px;
+    background-color: rgba(0, 0, 0, 0.45);
+    color: #ffffff;
+}
+.gnome-canvas-images-button:hover {
+    background-color: rgba(0, 0, 0, 0.65);
+}
+.gnome-canvas-images-button StIcon {
+    icon-size: 16px;
+}
+.gnome-canvas-images-counter,
+.gnome-canvas-images-seconds {
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: bold;
+    font-feature-settings: "tnum";
+}
+.gnome-canvas-images-counter {
+    margin: 8px;
+    padding: 4px 10px;
+    border-radius: 99px;
+    background-color: rgba(0, 0, 0, 0.45);
+}
+.gnome-canvas-images-interval {
+    margin: 8px;
+    padding: 0 6px;
+    border-radius: 99px;
+    background-color: rgba(0, 0, 0, 0.45);
+}
+.gnome-canvas-images-interval .gnome-canvas-images-button {
+    margin: 2px;
+    padding: 6px;
+    background-color: transparent;
+}
+.gnome-canvas-images-seconds {
+    min-width: 56px;
+    text-align: center;
+}
+.gnome-canvas-images-item {
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+.gnome-canvas-images-handle {
+    border-radius: 3px;
+    border: 2px solid #ffffff;
+    background-color: rgba(0, 0, 0, 0.5);
+}
+.gnome-canvas-images-full {
+    background-color: rgba(0, 0, 0, 0.92);
+}
+.gnome-canvas-images-full-name {
+    color: rgba(255, 255, 255, 0.8);
+    font-size: 13px;
+    padding-bottom: 16px;
+}
+.gnome-canvas-widget-body {
+    padding: 16px;
+}
+.gnome-canvas-widget-clock-body {
+    spacing: 4px;
+}
+.gnome-canvas-widget-time {
+    font-size: 52px;
+    font-weight: 300;
+    font-feature-settings: "tnum";
+}
+.gnome-canvas-widget-date {
+    font-size: 13px;
+    font-weight: bold;
+    padding-bottom: 8px;
+}
+.gnome-canvas-widget-month {
+    spacing-rows: 2px;
+}
+.gnome-canvas-widget-weekday {
+    font-size: 11px;
+    padding: 2px 0;
+}
+.gnome-canvas-widget-day {
+    font-size: 13px;
+    min-width: 26px;
+    padding: 3px 0;
+    border-radius: 13px;
+    text-align: center;
+}
+.gnome-canvas-widget-graphs {
+    width: auto;
+    padding: 16px 20px 20px;
+}
+.gnome-canvas-note {
+    border-radius: 14px;
+    /* Its page has the room around the text; its bottom bar goes to its edges. */
+    padding: 0;
+}
+.gnome-canvas-note-page {
+    padding: 34px 16px 16px;
+}
+/* The bar at a note's bottom while it is written in: as the bar on top. */
+.gnome-canvas-note-tools {
+    border-radius: 0 0 14px 14px;
+    padding: 3px 4px 3px 8px;
+}
+/* The key for a note's menu item, on its right. */
+.gnome-canvas-menu-keys {
+    padding-left: 24px;
+    opacity: 0.55;
+    font-size: 0.9em;
+}
+.gnome-canvas-note-text {
+    font-size: 15px;
+    background-color: transparent;
+    border-width: 0;
+    padding: 0;
+    box-shadow: none;
+}
+.gnome-canvas-media {
+    spacing: 10px;
+}
+.gnome-canvas-media-top {
+    spacing: 14px;
+}
+.gnome-canvas-media-volume {
+    width: 96px;
+}
+.gnome-canvas-media-list {
+    spacing: 8px;
+    padding-top: 2px;
+}
+.gnome-canvas-media-rows {
+    max-height: 210px;
+}
+.gnome-canvas-media-row {
+    spacing: 4px;
+}
+.gnome-canvas-media-link {
+    border-radius: 8px;
+    padding: 6px 8px;
+    font-size: 13px;
+}
+.gnome-canvas-media-remove {
+    padding: 5px;
+}
+.gnome-canvas-media-remove StIcon {
+    icon-size: 14px;
+}
+.gnome-canvas-media-empty {
+    font-size: 13px;
+    padding: 6px 8px;
+}
+.gnome-canvas-media-list-actions {
+    spacing: 6px;
+}
+.gnome-canvas-media-action {
+    border-radius: 8px;
+    padding: 6px 8px;
+    font-size: 13px;
+}
+.gnome-canvas-media-action-box {
+    spacing: 6px;
+}
+.gnome-canvas-media-action StIcon {
+    icon-size: 14px;
+}
+.gnome-canvas-media-art {
+    border-radius: 12px;
+}
+.gnome-canvas-media-side {
+    spacing: 2px;
+}
+.gnome-canvas-media-title-button {
+    border-radius: 6px;
+    padding: 0 4px;
+}
+.gnome-canvas-media-title {
+    font-size: 15px;
+    font-weight: bold;
+}
+.gnome-canvas-media-artist {
+    font-size: 13px;
+    padding: 0 4px;
+}
+.gnome-canvas-media-buttons {
+    spacing: 6px;
+    padding-top: 6px;
+}
+.gnome-canvas-media-button {
+    border-radius: 18px;
+    padding: 7px;
+}
+.gnome-canvas-media-button StIcon {
+    icon-size: 18px;
+}
+
+/* The square buttons on top of the selection menu. */
+.gnome-canvas-menu-tiles {
+    padding: 4px 8px 8px;
+}
+.gnome-canvas-menu-tiles:hover {
+    background-color: transparent;
+}
+.gnome-canvas-menu-tile-row {
+    spacing: 6px;
+}
+.gnome-canvas-menu-tile {
+    min-width: 64px;
+    min-height: 58px;
+    padding: 8px 6px 6px;
+    border-radius: 12px;
+}
+.gnome-canvas-menu-tile-icon {
+    icon-size: 20px;
+    margin-bottom: 5px;
+}
+.gnome-canvas-menu-tile-label {
+    font-size: 0.85em;
+    text-align: center;
+}
+
+/* Where a moved window or widget lines up with others: its colour, the
+   theme's accent, is in the theme's own sheet (themeCss.js). */
+.gnome-canvas-clipboard {
+    spacing: 8px;
+    /* Its search field starts under the bar, which shows over its top. */
+    padding-top: 36px;
+}
+.gnome-canvas-clipboard-top {
+    spacing: 6px;
+}
+.gnome-canvas-clipboard-search {
+    border-radius: 9px;
+    padding: 5px 8px;
+    font-size: 13px;
+    border: none;
+    box-shadow: none;
+}
+.gnome-canvas-clipboard-search StIcon {
+    icon-size: 14px;
+    padding-right: 4px;
+}
+.gnome-canvas-clipboard-clear {
+    border-radius: 8px;
+    padding: 6px;
+}
+.gnome-canvas-clipboard-clear StIcon {
+    icon-size: 16px;
+}
+.gnome-canvas-clipboard-note {
+    font-size: 12px;
+}
+.gnome-canvas-clipboard-rows {
+    spacing: 4px;
+}
+.gnome-canvas-clipboard-row {
+    spacing: 2px;
+    border-radius: 9px;
+}
+.gnome-canvas-clipboard-item {
+    border-radius: 8px;
+    padding: 6px 8px;
+    font-size: 13px;
+}
+.gnome-canvas-clipboard-picture {
+    border-radius: 6px;
+}
+.gnome-canvas-clipboard-side {
+    spacing: 0;
+}
+.gnome-canvas-clipboard-small {
+    border-radius: 7px;
+    padding: 4px;
+}
+.gnome-canvas-clipboard-small StIcon {
+    icon-size: 13px;
+}
+.gnome-canvas-clipboard-empty {
+    font-size: 13px;
+    padding: 6px 8px;
+}

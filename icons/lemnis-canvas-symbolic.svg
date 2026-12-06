@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+ <path d="M2 2L14 2L14 14L2 14ZM3.500 3.500L3.500 12.500L12.500 12.500L12.500 3.500Z" fill="#000000" fill-rule="evenodd"/>
+ <path d="M5.5 3L6.5 3L6.5 13L5.5 13Z" fill="#000000"/>
+ <path d="M13 5.5L13 6.5L3 6.5L3 5.5Z" fill="#000000"/>
+ <path d="M9.5 3L10.5 3L10.5 13L9.5 13Z" fill="#000000"/>
+ <path d="M13 9.5L13 10.5L3 10.5L3 9.5Z" fill="#000000"/>
+</svg>

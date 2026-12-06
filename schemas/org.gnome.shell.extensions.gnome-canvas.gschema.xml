@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.gnome-canvas" path="/org/gnome/shell/extensions/gnome-canvas/">
+    <key name="canvas-pan-left" type="as"><default><![CDATA[['<Super><Control>Left']]]></default></key>
+    <key name="canvas-pan-right" type="as"><default><![CDATA[['<Super><Control>Right']]]></default></key>
+    <key name="canvas-pan-up" type="as"><default><![CDATA[['<Super><Control>Up']]]></default></key>
+    <key name="canvas-pan-down" type="as"><default><![CDATA[['<Super><Control>Down']]]></default></key>
+    <key name="canvas-toggle-overview" type="as"><default><![CDATA[['<Super><Control>space']]]></default></key>
+    <key name="canvas-go-home" type="as"><default><![CDATA[['<Super><Control>Home']]]></default></key>
+    <key name="canvas-center-focused" type="as"><default><![CDATA[['<Super>c']]]></default></key>
+    <key name="canvas-zoom-reset" type="as"><default><![CDATA[['<Super>0']]]></default></key>
+    <key name="canvas-toggle-nocull" type="as"><default><![CDATA[['<Super><Control>e']]]></default></key>
+    <key name="saved-edge-tiling" type="s"><default>''</default></key>
+    <key name="saved-auto-maximize" type="s"><default>''</default></key>
+    <key name="background-base" type="s"><choices><choice value="color"/><choice value="wallpaper"/></choices><default>'color'</default></key>
+    <key name="background-pattern" type="s"><choices><choice value="dots"/><choice value="lines"/><choice value="none"/></choices><default>'dots'</default></key>
+    <key name="background-color" type="s"><default>'#202025'</default></key>
+    <key name="super-launcher" type="b"><default>true</default></key>
+    <key name="canvas-toggle-minimap" type="as"><default><![CDATA[['<Super><Control>m']]]></default></key>
+    <key name="canvas-tidy" type="as"><default><![CDATA[['<Super><Control>t']]]></default></key>
+    <key name="canvas-focus-left" type="as"><default><![CDATA[['<Super><Control><Shift>Left']]]></default></key>
+    <key name="canvas-focus-right" type="as"><default><![CDATA[['<Super><Control><Shift>Right']]]></default></key>
+    <key name="canvas-focus-up" type="as"><default><![CDATA[['<Super><Control><Shift>Up']]]></default></key>
+    <key name="canvas-focus-down" type="as"><default><![CDATA[['<Super><Control><Shift>Down']]]></default></key>
+    <key name="canvas-bookmark-go-1" type="as"><default><![CDATA[['<Super><Alt>1']]]></default></key>
+    <key name="canvas-bookmark-set-1" type="as"><default><![CDATA[['<Super><Alt><Shift>1']]]></default></key>
+    <key name="canvas-bookmark-go-2" type="as"><default><![CDATA[['<Super><Alt>2']]]></default></key>
+    <key name="canvas-bookmark-set-2" type="as"><default><![CDATA[['<Super><Alt><Shift>2']]]></default></key>
+    <key name="canvas-bookmark-go-3" type="as"><default><![CDATA[['<Super><Alt>3']]]></default></key>
+    <key name="canvas-bookmark-set-3" type="as"><default><![CDATA[['<Super><Alt><Shift>3']]]></default></key>
+    <key name="canvas-bookmark-go-4" type="as"><default><![CDATA[['<Super><Alt>4']]]></default></key>
+    <key name="canvas-bookmark-set-4" type="as"><default><![CDATA[['<Super><Alt><Shift>4']]]></default></key>
+    <key name="grid-color-custom" type="b"><default>false</default></key>
+    <key name="grid-color" type="s"><default>'#ffffff'</default></key>
+    <key name="grid-opacity" type="i"><range min="0" max="100"/><default>22</default></key>
+    <key name="grid-spacing" type="i"><range min="16" max="200"/><default>40</default></key>
+    <key name="grid-weight" type="i"><range min="40" max="300"/><default>100</default></key>
+    <key name="background-animation" type="s"><choices><choice value="none"/><choice value="contours"/><choice value="matrix"/><choice value="silk"/><choice value="waves"/><choice value="clouds"/><choice value="ripple"/><choice value="rings"/><choice value="ridges"/></choices><default>'none'</default></key>
+    <key name="anim-color" type="s"><default>'#8ab4ff'</default></key>
+    <key name="anim-color2" type="s"><default>'#7a5cc8'</default></key>
+    <key name="anim-opacity" type="i"><range min="0" max="100"/><default>55</default></key>
+    <key name="anim-speed" type="i"><range min="0" max="300"/><default>100</default></key>
+    <key name="anim-density" type="i"><range min="25" max="300"/><default>100</default></key>
+    <key name="matrix-color" type="s"><default>'#19ff66'</default></key>
+    <key name="matrix-color2" type="s"><default>'#d8ffe6'</default></key>
+    <key name="matrix-opacity" type="i"><range min="0" max="100"/><default>90</default></key>
+    <key name="matrix-shade" type="i"><range min="0" max="100"/><default>85</default></key>
+    <key name="art-palette" type="s"><choices><choice value="sunrise"/><choice value="morning"/><choice value="night"/><choice value="ocean"/><choice value="violet"/><choice value="forest"/><choice value="theme"/><choice value="custom"/></choices><default>'theme'</default></key>
+    <key name="art-color1" type="s"><default>'#1b2a6b'</default></key>
+    <key name="art-color2" type="s"><default>'#7b3fb3'</default></key>
+    <key name="art-color3" type="s"><default>'#ff5e7e'</default></key>
+    <key name="art-color4" type="s"><default>'#ffb25c'</default></key>
+    <key name="art-opacity" type="i"><range min="0" max="100"/><default>100</default></key>
+    <key name="anim-fps" type="i"><range min="10" max="60"/><default>30</default></key>
+    <key name="anim-freeze-motion" type="b"><default>true</default></key>
+    <key name="anim-skip-hidden" type="b"><default>true</default></key>
+    <key name="window-margin" type="i"><range min="0" max="200"/><default>32</default></key>
+    <key name="edge-snap" type="b"><default>true</default></key>
+    <key name="drag-wheel-size" type="b"><default>true</default></key>
+    <key name="welcome-screen" type="b"><default>true</default></key>
+    <key name="welcome-pending" type="b"><default>false</default></key>
+    <key name="theme" type="s"><default>'lemnis'</default></key>
+    <key name="user-themes" type="s"><default>'[]'</default></key>
+    <key name="theme-gnome-menus" type="b"><default>true</default></key>
+    <key name="theme-custom-base" type="s"><default>'#202025'</default></key>
+    <key name="theme-custom-text" type="s"><default>'#ffffff'</default></key>
+    <key name="theme-custom-accent" type="s"><default>'#62a0ea'</default></key>
+    <key name="theme-custom-panel" type="s"><default>''</default></key>
+    <key name="theme-custom-popup" type="s"><default>''</default></key>
+    <key name="theme-custom-text-weak" type="s"><default>''</default></key>
+    <key name="theme-custom-on-accent" type="s"><default>''</default></key>
+    <key name="theme-custom-series1" type="s"><default>''</default></key>
+    <key name="theme-custom-series2" type="s"><default>''</default></key>
+    <key name="theme-custom-series3" type="s"><default>''</default></key>
+    <key name="theme-custom-series4" type="s"><default>''</default></key>
+    <key name="theme-custom-series5" type="s"><default>''</default></key>
+    <key name="theme-custom-series6" type="s"><default>''</default></key>
+    <key name="theme-custom-ok" type="s"><default>''</default></key>
+    <key name="theme-custom-warn" type="s"><default>''</default></key>
+    <key name="theme-custom-error" type="s"><default>''</default></key>
+    <key name="gtk-colours" type="b"><default>false</default></key>
+    <key name="folder-colours" type="b"><default>false</default></key>
+    <key name="folder-color" type="s"><default>'#62a0ea'</default></key>
+    <key name="folder-icons-before" type="s"><default>''</default></key>
+    <!-- Before v28: one corner, which showed every window. Read once, then reset. -->
+    <key name="hot-corner" type="s"><choices><choice value="off"/><choice value="top-left"/><choice value="top-right"/><choice value="bottom-left"/><choice value="bottom-right"/></choices><default>'top-left'</default></key>
+    <key name="hot-corner-top-left" type="s"><choices><choice value="none"/><choice value="show-all"/><choice value="reveal"/><choice value="previous-view"/><choice value="home"/><choice value="focused"/><choice value="next-group"/><choice value="widgets"/><choice value="tidy"/><choice value="undo-arrange"/><choice value="line-up"/><choice value="stack"/><choice value="half-height"/><choice value="half-width"/><choice value="minimap"/><choice value="lock"/></choices><default>'show-all'</default></key>
+    <key name="hot-corner-top-right" type="s"><choices><choice value="none"/><choice value="show-all"/><choice value="reveal"/><choice value="previous-view"/><choice value="home"/><choice value="focused"/><choice value="next-group"/><choice value="widgets"/><choice value="tidy"/><choice value="undo-arrange"/><choice value="line-up"/><choice value="stack"/><choice value="half-height"/><choice value="half-width"/><choice value="minimap"/><choice value="lock"/></choices><default>'none'</default></key>
+    <key name="hot-corner-bottom-left" type="s"><choices><choice value="none"/><choice value="show-all"/><choice value="reveal"/><choice value="previous-view"/><choice value="home"/><choice value="focused"/><choice value="next-group"/><choice value="widgets"/><choice value="tidy"/><choice value="undo-arrange"/><choice value="line-up"/><choice value="stack"/><choice value="half-height"/><choice value="half-width"/><choice value="minimap"/><choice value="lock"/></choices><default>'none'</default></key>
+    <key name="hot-corner-bottom-right" type="s"><choices><choice value="none"/><choice value="show-all"/><choice value="reveal"/><choice value="previous-view"/><choice value="home"/><choice value="focused"/><choice value="next-group"/><choice value="widgets"/><choice value="tidy"/><choice value="undo-arrange"/><choice value="line-up"/><choice value="stack"/><choice value="half-height"/><choice value="half-width"/><choice value="minimap"/><choice value="lock"/></choices><default>'none'</default></key>
+    <key name="hot-corner-sensitivity" type="s"><choices><choice value="low"/><choice value="normal"/><choice value="high"/></choices><default>'normal'</default></key>
+    <key name="hot-corner-fullscreen" type="b"><default>false</default></key>
+    <key name="default-width" type="s"><default>'app'</default></key>
+    <key name="default-height" type="s"><default>'full'</default></key>
+    <key name="size-rules" type="s"><default>'{}'</default></key>
+    <key name="click-center" type="b"><default>true</default></key>
+    <key name="window-modifier" type="s"><choices><choice value="alt"/><choice value="super"/></choices><default>'super'</default></key>
+    <key name="saved-mouse-button-modifier" type="s"><default>''</default></key>
+    <key name="left-drag" type="s"><choices><choice value="select"/><choice value="pan"/></choices><default>'select'</default></key>
+    <key name="snap-move" type="b"><default>true</default></key>
+    <key name="snap-resize" type="b"><default>true</default></key>
+    <key name="align-guides" type="b"><default>true</default></key>
+    <key name="tidy-gap" type="i"><range min="0" max="200"/><default>24</default></key>
+    <key name="minimap" type="b"><default>true</default></key>
+    <key name="dock-state" type="s"><choices><choice value="open"/><choice value="narrow"/><choice value="closed"/></choices><default>'open'</default></key>
+    <key name="dock-reopen" type="s"><choices><choice value="open"/><choice value="narrow"/></choices><default>'open'</default></key>
+    <key name="canvas-toggle-dock" type="as"><default><![CDATA[['<Super><Control>d']]]></default></key>
+    <key name="dock-position" type="s"><choices><choice value="right"/><choice value="left"/><choice value="top"/><choice value="bottom"/></choices><default>'right'</default></key>
+    <key name="dock-all-monitors" type="b"><default>false</default></key>
+    <key name="dock-disks-hidden" type="as"><default>[]</default></key>
+    <key name="dock" type="b"><default>true</default></key>
+    <key name="dock-custom-color" type="b"><default>false</default></key>
+    <key name="dock-color" type="s"><default>'#17171c'</default></key>
+    <key name="dock-opacity" type="i"><range min="0" max="100"/><default>100</default></key>
+    <key name="dock-tray-icon-size" type="i"><range min="12" max="32"/><default>16</default></key>
+    <key name="dock-app-icon-size" type="i"><range min="24" max="96"/><default>40</default></key>
+    <key name="dock-widget-scale" type="i"><range min="70" max="160"/><default>100</default></key>
+    <key name="dock-card-padding" type="i"><range min="0" max="24"/><default>6</default></key>
+    <key name="dock-box-color" type="s"><default>'#ffffff'</default></key>
+    <key name="dock-box-opacity" type="i"><range min="0" max="100"/><default>5</default></key>
+    <key name="dock-box-radius" type="i"><range min="0" max="24"/><default>12</default></key>
+    <key name="dock-width" type="i"><range min="220" max="480"/><default>256</default></key>
+    <key name="dock-order" type="as"><default>['system', 'clock', 'disks', 'middle', 'shortcuts', 'running', 'spacer', 'perf']</default></key>
+    <key name="dock-buttons-hidden" type="as"><default>[]</default></key>
+    <key name="dock-clock" type="b"><default>true</default></key>
+    <key name="dock-disks" type="b"><default>true</default></key>
+    <key name="dock-shortcuts" type="b"><default>true</default></key>
+    <key name="dock-perf" type="b"><default>true</default></key>
+    <key name="dock-running" type="b"><default>true</default></key>
+    <key name="dock-tile" type="s"><choices><choice value="small"/><choice value="large"/></choices><default>'small'</default></key>
+    <key name="dock-shortcuts-data" type="s"><default>'[]'</default></key>
+    <key name="dock-apps-icon" type="s"><choices><choice value="system"/><choice value="lemnis"/><choice value="file"/></choices><default>'system'</default></key>
+    <key name="dock-apps-icon-file" type="s"><default>''</default></key>
+    <key name="layout-memory" type="b"><default>true</default></key>
+    <key name="smart-placement" type="b"><default>true</default></key>
+    <key name="groups-enabled" type="b"><default>true</default></key>
+    <key name="bookmarks" type="b"><default>true</default></key>
+    <key name="keyboard-nav" type="b"><default>true</default></key>
+    <key name="layout-data" type="s"><default>'{}'</default></key>
+    <key name="groups-data" type="s"><default>'[]'</default></key>
+    <key name="widgets-data" type="s"><default>'[]'</default></key>
+    <key name="bookmarks-data" type="s"><default>'{}'</default></key>
+    <key name="canvas-zoom-in" type="as"><default><![CDATA[['<Super><Control>Page_Up']]]></default></key>
+    <key name="canvas-zoom-out" type="as"><default><![CDATA[['<Super><Control>Page_Down']]]></default></key>
+    <key name="canvas-undo-tidy" type="as"><default><![CDATA[['<Super><Control>u']]]></default></key>
+    <key name="canvas-toggle-snap" type="as"><default><![CDATA[['<Super><Control>s']]]></default></key>
+    <key name="canvas-new-group" type="as"><default><![CDATA[['<Super><Control>g']]]></default></key>
+    <key name="canvas-toggle-focus-ring" type="as"><default><![CDATA[['<Super><Control>f']]]></default></key>
+    <key name="canvas-cycle-grid" type="as"><default><![CDATA[['<Super><Control>b']]]></default></key>
+    <key name="canvas-cycle-animation" type="as"><default><![CDATA[['<Super><Control>a']]]></default></key>
+    <key name="canvas-app-menu" type="as"><default><![CDATA[['<Super><Control>Return']]]></default></key>
+    <key name="canvas-preferences" type="as"><default><![CDATA[['<Super><Control>comma']]]></default></key>
+    <key name="focus-ring" type="b"><default>true</default></key>
+    <key name="focus-ring-color" type="s"><default>'#4c9aff'</default></key>
+    <key name="focus-ring-width" type="i"><range min="1" max="12"/><default>3</default></key>
+    <key name="focus-ring-radius" type="i"><range min="0" max="30"/><default>14</default></key>
+    <key name="focus-ring-opacity" type="i"><range min="10" max="100"/><default>90</default></key>
+    <key name="single-workspace" type="b"><default>true</default></key>
+    <key name="saved-dynamic-workspaces" type="s"><default>''</default></key>
+    <key name="saved-num-workspaces" type="s"><default>''</default></key>
+  </schema>
+</schemalist>

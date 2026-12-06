@@ -1,0 +1,16 @@
+# A Fedora with another GNOME, to run the headless scenarios against it:
+# Fedora 43 has GNOME 49, Fedora 44 GNOME 50. Built and used by gnome.sh.
+ARG FEDORA=43
+FROM registry.fedoraproject.org/fedora:${FEDORA}
+# The video codecs Fedora has, for the YouTube scenarios (H.264 from its
+# Cisco repository).
+RUN dnf -y install --setopt=install_weak_deps=False --enablerepo=fedora-cisco-openh264 \
+        gnome-shell gjs glib2 dbus-daemon dbus-tools gtk4 libadwaita \
+        webkitgtk6.0 xdg-desktop-portal xdg-desktop-portal-gnome \
+        adwaita-icon-theme adwaita-sans-fonts adwaita-mono-fonts \
+        python3 procps-ng coreutils findutils grep \
+        gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-plugin-dav1d \
+        gstreamer1-plugin-openh264 \
+    && dnf clean all
+RUN useradd -u 1000 -m tester
+USER tester

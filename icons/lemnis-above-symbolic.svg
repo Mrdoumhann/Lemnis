@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+ <g opacity="0.5" style="isolation:isolate">
+  <path d="M3 5.571L5.571 5.571L5.571 18.429L18.429 18.429L18.429 21L5.571 21C4.151 21 3 19.849 3 18.429Z" fill="#000000"/>
+ </g>
+ <path d="M7.571 2.571L21 2.571L21 16L7.571 16Z" fill="#000000"/>
+</svg>

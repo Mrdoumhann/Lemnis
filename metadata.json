@@ -1,0 +1,17 @@
+{
+  "uuid": "lemnis@mrdoumhann.github.io",
+  "name": "Lemnis",
+  "description": "An infinite 2D canvas for windows: pan in any direction, zoom out to see and arrange everything.",
+  "version": 53,
+  "shell-version": [
+    "49",
+    "50",
+    "51"
+  ],
+  "url": "https://github.com/Mrdoumhann/Lemnis",
+  "session-modes": [
+    "user",
+    "unlock-dialog"
+  ],
+  "settings-schema": "org.gnome.shell.extensions.gnome-canvas"
+}
