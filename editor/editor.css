@@ -1,0 +1,126 @@
+/* The editor around the scene. Its own colours stay as they are, so that every
+   theme is judged against the same surroundings. */
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+    display: grid;
+    grid-template-columns: 250px minmax(0, 1fr) 310px;
+    background: #0f0f11;
+    color: #e8e8ea;
+    font: 13px/1.4 "Adwaita Sans", Cantarell, system-ui, sans-serif;
+}
+body > aside, main { min-height: 0; height: 100vh; }
+body > aside { overflow-y: auto; padding: 12px; background: #18181b; }
+body > aside h1 { margin: 0 0 8px; font-size: 15px; }
+body > aside h2 { margin: 18px 0 4px; font-size: 12px; text-transform: uppercase; color: #a5a5ad; }
+.note { margin: 0 0 6px; color: #8d8d96; font-size: 12px; }
+ul { list-style: none; margin: 0; padding: 0; }
+input, button {
+    font: inherit; color: inherit; background: #26262b;
+    border: 1px solid #3a3a42; border-radius: 7px; padding: 5px 10px;
+}
+button { cursor: pointer; }
+button:hover:not(:disabled) { background: #32323a; }
+button:disabled { opacity: 0.4; cursor: default; }
+button.primary { background: #3566c8; border-color: #4a7ee6; }
+#search { width: 100%; margin-bottom: 6px; }
+
+.theme { display: flex; align-items: center; gap: 4px; margin-bottom: 2px; }
+.theme > button.pick {
+    flex: 1; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    min-width: 0; text-align: left; background: transparent; border-color: transparent;
+}
+.theme > button.pick > span:first-child {
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.theme.current > button.pick { background: #2b2b33; border-color: #4a7ee6; }
+.theme > button.small { padding: 2px 6px; background: transparent; border-color: transparent; }
+.chips { display: flex; flex: none; border: 1px solid #3a3a42; border-radius: 4px; overflow: hidden; }
+.chips i { display: block; width: 9px; height: 16px; }
+.empty { color: #8d8d96; padding: 4px 2px; }
+
+main { display: flex; flex-direction: column; }
+header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; }
+#name { width: 220px; font-weight: bold; }
+#state { flex: 1; color: #a5a5ad; }
+#message { padding: 0 12px; min-height: 20px; color: #8fd19e; }
+#message.bad { color: #ff8f85; }
+#stage { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+footer { padding: 6px 12px 10px; color: #8d8d96; font-size: 12px; }
+
+#controls details { margin-bottom: 10px; }
+#controls summary { cursor: pointer; font-weight: bold; padding: 4px 0; }
+.colour {
+    display: grid; grid-template-columns: 38px 1fr 78px 26px;
+    gap: 6px; align-items: center; padding: 3px 0;
+}
+.colour .swatch { width: 38px; height: 28px; padding: 0; cursor: pointer;
+    border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 5px; }
+.colour input[type=text] {
+    width: 78px; padding: 3px 6px; font-family: "Adwaita Mono", monospace; font-size: 12px;
+}
+.colour input.bad { border-color: #ff6e6e; }
+.colour small { display: block; color: #8d8d96; font-size: 11px; line-height: 1.25; }
+.colour button { padding: 2px 4px; }
+.colour button:disabled { visibility: hidden; }
+
+#readings li { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+#readings .sample { width: 34px; text-align: center; border-radius: 4px; font-weight: bold; }
+#readings .what { flex: 1; }
+#readings .low { color: #ffb454; }
+
+#chooser { margin: 4px 0 8px; }
+.choices { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; margin-bottom: 8px; }
+.choices button { padding: 5px 4px; font-size: 12px; line-height: 1.2; }
+button[aria-pressed="true"], button[aria-pressed="true"]:hover:not(:disabled) {
+    background: #2b2b33; border-color: #4a7ee6;
+}
+#moment { width: 100%; margin-bottom: 6px; }
+.colour.unused { opacity: 0.4; }
+
+/* The two side panels: kept modest, so that the scene has the room. */
+body { grid-template-columns: 248px minmax(0, 1fr) 288px; }
+body > aside { padding: 10px; font-size: 12.5px; line-height: 1.35; }
+body > aside h1 { margin: 0 0 7px; font-size: 14px; }
+body > aside h2 { margin: 13px 0 4px; font-size: 11.5px; }
+body > aside .note { font-size: 11.5px; margin-bottom: 5px; }
+body > aside input, body > aside button { border-radius: 6px; padding: 4px 8px; }
+body > aside .theme { margin-bottom: 1px; }
+body > aside .theme > button.pick { gap: 6px; }
+body > aside .theme > button.small { padding: 1px 4px; }
+body > aside .chips i { width: 8px; height: 14px; }
+#controls details { margin-bottom: 6px; }
+#controls summary { padding: 2px 0; }
+.colour { grid-template-columns: 32px 1fr 70px 22px; gap: 6px; padding: 2px 0; }
+.colour .swatch { width: 32px; height: 25px; }
+.colour input[type=text] { width: 70px; padding: 3px 5px; font-size: 11.5px; }
+.colour small { font-size: 10.5px; }
+.colour button { padding: 1px 3px; }
+.choices { gap: 3px; margin-bottom: 6px; }
+.choices button { padding: 4px 3px; font-size: 11.5px; }
+#readings li { gap: 6px; padding: 2px 0; }
+#readings .sample { width: 31px; }
+#saved .chips i { width: 6px; }
+#saved .theme { gap: 2px; }
+
+/* The theme's background settings. */
+#look-rows { display: grid; gap: 4px; margin: 6px 0; }
+#look-rows .look { display: grid; grid-template-columns: 1fr auto auto; align-items: center;
+    gap: 2px 6px; font-size: 11px; }
+#look-rows .look[hidden] { display: none; }
+#look-rows .look label { grid-column: 1 / -1; }
+#look-rows .look input[type=range] { grid-column: 1; width: 100%; margin: 0; }
+#look-rows .look output { min-width: 3ch; text-align: right; font-variant-numeric: tabular-nums; }
+#look-rows .look .choices { grid-column: 1 / 3; margin: 0; }
+#look-rows .look .back { padding: 0 5px; }
+
+/* Lemnis's own colour picker, as in the settings. */
+.lemnis-picker { position: fixed; z-index: 50; display: grid; gap: 10px; padding: 10px;
+    background: #2a2a30; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5); }
+.lemnis-picker canvas { display: block; border-radius: 6px; cursor: crosshair; touch-action: none; }
+.lemnis-picker .presets { display: flex; justify-content: center; gap: 6px; }
+.lemnis-picker .presets button { width: 22px; height: 22px; padding: 0; border-radius: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.25); cursor: pointer; }
+.lemnis-picker input { font: inherit; font-family: monospace; }
+.lemnis-picker input.bad { border-color: #ff6e6e; }
