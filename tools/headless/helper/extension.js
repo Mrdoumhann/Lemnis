@@ -36,6 +36,8 @@ export default class Test {
             move: (x, y) => pointer.notify_absolute_motion(now(), x, y),
             down: () => pointer.notify_button(now(), Clutter.BUTTON_PRIMARY, Clutter.ButtonState.PRESSED),
             up: () => pointer.notify_button(now(), Clutter.BUTTON_PRIMARY, Clutter.ButtonState.RELEASED),
+            wheel: (down = true) => pointer.notify_discrete_scroll(now(),
+                down ? Clutter.ScrollDirection.DOWN : Clutter.ScrollDirection.UP, Clutter.ScrollSource.WHEEL),
             // A click reaches a client window only after the pointer moved a little.
             click: async (x, y) => {
                 mouse.move(x - 4, y - 3);
