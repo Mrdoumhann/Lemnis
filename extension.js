@@ -280,6 +280,11 @@ export default class GnomeCanvasExtension extends Extension {
             this._desktop.widgetLayer, this._settings, this.path));
         if (this._widgets)
             this._widgets.onMove = (rect, widget) => this._guideFor(rect, widget);
+        if (this._widgets) {
+            // Windows and widgets keep together: each knows where the other is.
+            this._arranger.widgetRects = () => this._widgets?.rects ?? [];
+            this._widgets.placer = this._arranger;
+        }
         if (this._groups)
             this._groups.onMove = (rect, group, entries = []) => this._guideFor(rect, group, ...entries);
         // Last: it changes GNOME's settings.

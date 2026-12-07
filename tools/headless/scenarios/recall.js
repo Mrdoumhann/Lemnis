@@ -1,5 +1,6 @@
-// A window comes back to its remembered place only near the others; one
-// remembered far off comes beside them instead, and the view stays home.
+// A reopened app's window comes at its remembered size, beside the others,
+// not at its remembered place (far off, it would be lost); the view stays
+// home.
 import * as Arrange from '../../../lib/arrange.js';
 
 export default async ({check, sleep, ext, window, shot}) => {
@@ -23,10 +24,12 @@ export default async ({check, sleep, ext, window, shot}) => {
         return canvas.worldRect(canvas.entryFor(win));
     };
 
-    const nearSlot = {x: baseRect.x + baseRect.width + 40, y: baseRect.y, width: 700, height: 450};
+    const nearSlot = {x: baseRect.x + 300, y: baseRect.y + 2000, width: 640, height: 420};
     const near = await reopen('Recall near', nearSlot);
-    check(`one remembered nearby comes back there (${near.x},${near.y})`,
-        near.x === nearSlot.x && near.y === nearSlot.y);
+    check(`one comes beside the others, not where it was (${near.x},${near.y})`,
+        !Arrange.overlaps(near, baseRect) && near.y !== nearSlot.y &&
+        Arrange.overlaps(near, baseRect, 600));
+    check('at its remembered size', near.width === 640 && near.height === 420);
 
     const farSlot = {x: -6000, y: -5000, width: 700, height: 450};
     const far = await reopen('Recall far', farSlot);

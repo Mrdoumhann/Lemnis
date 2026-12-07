@@ -7,7 +7,9 @@
 #
 # With no scenario, every one in tools/headless/scenarios. ROOT=<folder> runs
 # another copy of Lemnis. Pictures and logs go to .headless/<scenario>/ (or
-# RESULTS=<folder>).
+# RESULTS=<folder>). LEMNIS_CONFIG=<folder> and LEMNIS_DATA=<folder> keep the
+# settings and the data from one run to the next (folders of the test's own,
+# never ~/.config or ~/.local/share).
 # Exits non-zero if a check failed or a scenario did not finish.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -33,12 +35,15 @@ for path in "${scenarios[@]}"; do
     rm -rf "$out"; mkdir -p "$out/out"
     work=$(mktemp -d -p "$results")
     runtime=$(mktemp -d "${XDG_RUNTIME_DIR:?}/lemnis-test-XXXXXX")
-    mkdir -p "$work"/{config,data/gnome-shell/extensions,cache,state,home/Downloads}
-    ln -s "$root" "$work/data/gnome-shell/extensions/lemnis@mrdoumhann.github.io"
-    cp -r "$here/helper" "$work/data/gnome-shell/extensions/lemnis-test@local"
+    data=${LEMNIS_DATA:-$work/data}
+    mkdir -p "$work"/{config,cache,state,home/Downloads} "$data/gnome-shell/extensions"
+    rm -rf "$data/gnome-shell/extensions/lemnis@mrdoumhann.github.io" \
+        "$data/gnome-shell/extensions/lemnis-test@local"
+    ln -s "$root" "$data/gnome-shell/extensions/lemnis@mrdoumhann.github.io"
+    cp -r "$here/helper" "$data/gnome-shell/extensions/lemnis-test@local"
     env -u DISPLAY -u WAYLAND_DISPLAY HOME="$work/home" XDG_DOWNLOAD_DIR="$work/home/Downloads" \
-        XDG_CONFIG_HOME="$work/config" \
-        XDG_DATA_HOME="$work/data" XDG_CACHE_HOME="$work/cache" \
+        XDG_CONFIG_HOME="${LEMNIS_CONFIG:-$work/config}" \
+        XDG_DATA_HOME="${LEMNIS_DATA:-$work/data}" XDG_CACHE_HOME="$work/cache" \
         XDG_STATE_HOME="$work/state" XDG_RUNTIME_DIR="$runtime" \
         LEMNIS_OUT="$out/out" LEMNIS_SCENARIO="$scenario" LEMNIS_ROOT="$root" \
         LEMNIS_WIN="$here/win.js" \

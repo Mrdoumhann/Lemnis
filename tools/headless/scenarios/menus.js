@@ -50,7 +50,7 @@ export default async ({check, sleep, ext, window, mouse, shot, root}) => {
     const [sx] = widgets._side.get_transformed_position();
     check('to the right of the menu, not inside it', sx >= mx + mw - 10, `${sx} ${mx + mw}`);
     await shot('cascade');
-    const noteItem = widgets.menu._getMenuItems().find(i => i.label.text === 'Note');
+    const noteItem = widgets.menu._getMenuItems().find(i => i.label.text === 'Notes');
     const [nx, ny] = centre(noteItem);
     // Along the item, then over to the side.
     mouse.move(sx - 2, ny);

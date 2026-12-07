@@ -7,6 +7,8 @@ import GLib from 'gi://GLib';
 export default async ({check, sleep, ext, mouse, shot, Main}) => {
     mouse.move(960, 540);
     const widgets = ext()._widgets;
+    for (let i = 0; i < 50 && !widgets._notes.ready; i++)
+        await sleep(100);
     widgets.add('note', 400, 300);
     await sleep(800);
     const view = widgets._views.find(v => v.widget.kind === 'note');
@@ -121,9 +123,9 @@ export default async ({check, sleep, ext, mouse, shot, Main}) => {
 
     await key(Clutter.KEY_equal, ctrl);
     await key(Clutter.KEY_equal, ctrl);
-    check('Ctrl++ makes the text bigger', view.widget.textSize === 19, `${view.widget.textSize}`);
+    check('Ctrl++ makes the text bigger', view.note.textSize === 19, `${view.note.textSize}`);
     await key(Clutter.KEY_0, ctrl);
-    check('Ctrl+0 back as it was', view.widget.textSize === undefined, `${view.widget.textSize}`);
+    check('Ctrl+0 back as it was', view.note.textSize === undefined, `${view.note.textSize}`);
     note._toolButtons.smaller.emit('clicked', Clutter.BUTTON_PRIMARY);
 
     await restart();
@@ -161,8 +163,9 @@ export default async ({check, sleep, ext, mouse, shot, Main}) => {
     check('a click ticks a box', text().includes('☑ milk'), JSON.stringify(text()));
     check('without starting to write', !note.writing);
     await sleep(1500);
-    const saved = JSON.parse(ext().getSettings().get_string('widgets-data'))
-        .find(w => w.id === view.widget.id);
+    const notePath = GLib.build_filenamev([GLib.get_user_data_dir(), 'gnome-canvas', 'notes',
+        `${view.note.id}.json`]);
+    const saved = JSON.parse(new TextDecoder().decode(GLib.file_get_contents(notePath)[1]));
     check('it is kept, with how it looks', saved?.text === text() && saved?.textSize === 13 &&
         JSON.stringify(saved?.spans) === JSON.stringify(note._spans),
         `${JSON.stringify(saved?.text)} ${saved?.textSize} ${JSON.stringify(saved?.spans)}`);

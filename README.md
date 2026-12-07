@@ -52,7 +52,7 @@ Claude.*
   windows or in front of them.
 - **Welcome screen:** after logging in, one button takes you to the canvas.
 - **Layout tools:** named, coloured groups; tidy and undo; grid snapping; new
-  windows open in free space; apps reopen where they were.
+  windows and widgets keep together; apps reopen at their old size.
 - **App menu on Super, with the dock:** type to search, with GNOME's own app folders.
 - **Hand-picked themes** that colour the whole extension, a custom theme with
   every colour open, and, if you like, GNOME apps in the same colours.
@@ -104,7 +104,7 @@ in" on the "Canvas" page turns it off.
 | Super+Ctrl+Space | show all windows / go back |
 | Super+0 | zoom to 100% |
 | Super+C | centre the focused window at 100% |
-| Alt+left click on a window | the same for the clicked window |
+| Alt+left click on a window or a widget | the same for the clicked window or widget |
 | Super+drag on a window | move it; a Super+click without moving centres it too |
 | wheel while moving a window | [make it wider or narrower](#the-wheel-while-moving) |
 | Alt+wheel while moving a window | make it taller or shorter |
@@ -448,7 +448,7 @@ from the dock always gets a new Files window, in the middle of the view.
   corner shows it; clicking the pin, or Unpin on a selection's menu, puts
   the window back on the canvas where it is seen. Pinned windows reopen pinned,
   and Tidy, Show all and groups leave them alone.
-- **Widgets:** right click the empty canvas, "Add widget": a note, a clock with
+- **Widgets:** right click the empty canvas, "Add widget": Notes, a clock with
   the month, a system monitor (processor, memory, graphics cards and network
   over the last two minutes), what is playing, Images, YouTube or Clipboard. All look
   alike: as see-through, with the same thin line round them and the same bar
@@ -456,7 +456,20 @@ from the dock always gets a new Files window, in the middle of the view.
   which shows when the pointer is over them. They are moved by that bar (a
   clock, monitor or player anywhere), or from anywhere on them with Super held,
   like windows. They lie below the windows; the button next to the pin puts
-  one in front of every window, and back.
+  one in front of every window, and back. A click on one gives it the
+  focus, as a window has it: the focus ring goes round it, the window that
+  had the focus lets it go, and it comes in front of the windows (so Super
+  moves it from anywhere on it) until a window has the focus again. Alt and
+  a click bring the camera to it, as to a window.
+  - **Notes** lists every note, latest changed first, each a card of its
+    colour with its date and first lines; the search field finds them by
+    their words. A card brings its note onto the canvas beside the list, as big
+    as it was, or to it when it is there already; the + in the bar makes a new one. Each
+    note is kept in a file of its own (`~/.local/share/gnome-canvas/notes`,
+    readable only by you) a moment after it changes. The × on a note only
+    closes it, and closing the list closes no note: a note goes only with the
+    bin on its card, pressed twice. Notes made before this list are moved
+    into it as they are.
   - A note is written on in place: click anywhere on it (below the text, the
     cursor goes to its end), type, then Esc or click anywhere else. That
     click also does what it was for: on the note's bar it moves the note at
@@ -543,7 +556,7 @@ from the dock always gets a new Files window, in the middle of the view.
     address bar does. It asks for no camera, microphone or place, downloads
     nothing, and keeps its sign-in in folders only you can read.
   - The clock and the monitor rest while the screen is locked or the widgets are
-    hidden. There is one system monitor and one player. All but notes are as
+    hidden. There is one list of notes, one system monitor and one player. All but notes are as
     wide as each other.
 - **Clean up** arranges the windows; **Arrange in a row** puts them in one row
   from left to right, **Arrange in a column** in one column from top to
@@ -561,8 +574,18 @@ from the dock always gets a new Files window, in the middle of the view.
   grid. They only
   show; nothing is pulled into line. "Alignment guides" in the settings turns
   them off.
-- New windows open in free space, and apps reopen where they were (only the app
-  id and rectangles are stored, no titles).
+- Windows and widgets keep together ("Keep together" in the settings, on by
+  default). The first window on an empty canvas opens in the middle of the
+  view, and that place is home from then on. New windows go beside what is
+  there, to its sides first, then above or below, as near home and the
+  window last used as they can be; the camera follows one out of sight. A
+  widget goes under the pointer, or beside what is in the way; new notes, and
+  notes opened again, go beside their list (a note keeps its size, not its
+  place). Once every window and widget on the canvas is gone,
+  home is forgotten, and the next window opens in the middle of the view
+  again. A reopened app's window comes at the size it had, beside the
+  rest, not where it was (only the app id and rectangles are stored, no
+  titles); one pinned to the screen reopens pinned where it was.
 - **Focus ring:** a line round the focused window, with colour, width, corners
   and opacity of your choice; not round the YouTube widget, which looks as
   every widget does. Super+C centres that window, Super+0 returns to
