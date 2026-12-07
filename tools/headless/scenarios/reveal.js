@@ -37,7 +37,15 @@ export default async ({check, sleep, ext, window, mouse, shot}) => {
             r.y + r.height <= global.stage.height;
     }));
 
-    // The one at the bottom of the heap, picked.
+    // The one at the bottom of the heap, picked: only once the button is
+    // up, never in the middle of the release (an app given the pointer then
+    // may take it for a drag).
+    const picks = [];
+    const pick = lemnis._hotCorner._reveal.pick;
+    lemnis._hotCorner._reveal.pick = entry => {
+        picks.push(global.get_pointer()[2] & Clutter.ModifierType.BUTTON1_MASK);
+        pick(entry);
+    };
     const picked = entries[0];
     const r = canvas.screenRect(picked);
     await mouse.click(r.x + r.width / 2, r.y + r.height / 2);
@@ -51,6 +59,8 @@ export default async ({check, sleep, ext, window, mouse, shot}) => {
     check('and is in view', shown.x >= 0 && shown.y >= 0 &&
         shown.x + shown.width <= global.stage.width);
     check('it is closed', !corner._open);
+    check('picked with the button up', picks.length === 1 && picks[0] === 0, JSON.stringify(picks));
+    lemnis._hotCorner._reveal.pick = pick;
 
     // Escape: back as they were.
     corner.open(true);
