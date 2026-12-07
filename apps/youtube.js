@@ -254,8 +254,11 @@ html[data-lemnis="watch"] #movie_player video {
 .html5-endscreen, .ytp-endscreen-content, .ytp-ce-element, .ytp-autonav-endscreen-countdown-overlay,
 .ytp-autonav-toggle-button-container, .ytp-size-button, .ytp-miniplayer-button,
 .ytp-pip-button, .ytp-pause-overlay { display: none !important; }
-/* YouTube's own questions over it. */
-ytd-popup-container, tp-yt-paper-dialog, tp-yt-iron-overlay-backdrop { z-index: 20000 !important; }
+/* YouTube's own questions over it (the one about cookies among them), and
+   the shade behind them under them: on a par, the shade comes later in the
+   page and takes their clicks. */
+tp-yt-iron-overlay-backdrop { z-index: 20000 !important; }
+ytd-popup-container, tp-yt-paper-dialog, ytd-consent-bump-v2-lightbox { z-index: 20001 !important; }
 `;
 
 // Browsers whose sign-in it can use: where their files are, under the home
@@ -422,8 +425,11 @@ app.connect('activate', () => {
         own(GLib.get_user_data_dir(), 'gnome-canvas', 'youtube', 'cookies.sqlite'),
         WebKit.CookiePersistentStorage.SQLITE);
     const content = new WebKit.UserContentManager();
+    // On YouTube's own pages only: Google's (signing in, the question about
+    // cookies) keep their look, white and readable.
     content.add_style_sheet(new WebKit.UserStyleSheet(STYLE,
-        WebKit.UserContentInjectedFrames.TOP_FRAME, WebKit.UserStyleLevel.USER, null, null));
+        WebKit.UserContentInjectedFrames.TOP_FRAME, WebKit.UserStyleLevel.USER,
+        ['https://www.youtube.com/*', 'https://m.youtube.com/*'], null));
     content.add_script(new WebKit.UserScript(SCRIPT,
         WebKit.UserContentInjectedFrames.TOP_FRAME, WebKit.UserScriptInjectionTime.START,
         null, null));
@@ -432,9 +438,13 @@ app.connect('activate', () => {
     const view = new WebKit.WebView({network_session: session, user_content_manager: content,
         website_policies: new WebKit.WebsitePolicies({autoplay: WebKit.AutoplayPolicy.ALLOW}),
         vexpand: true, hexpand: true});
-    // See-through where a page is: the window's body shows.
+    // See-through where a page is: the window's body shows. Google's own
+    // pages (signing in, the question about cookies) are white, as they
+    // expect to be: their text is dark.
     const clear = new Gdk.RGBA();
     clear.parse('rgba(0,0,0,0)');
+    const white = new Gdk.RGBA();
+    white.parse('#ffffff');
     view.set_background_color(clear);
     const settings = view.get_settings();
     // WebKit's own: the pages for computers.
@@ -700,6 +710,7 @@ app.connect('activate', () => {
             // Not a web page.
         }
         where.visible = !!host && !YOUTUBE_PAGE.test(uri);
+        view.set_background_color(where.visible ? white : clear);
         if (!where.visible)
             return;
         const [tls, , errors] = view.get_tls_info();
