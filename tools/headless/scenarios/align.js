@@ -89,6 +89,8 @@ export default async ({check, sleep, ext, window, mouse, shot}) => {
     check('not with the windows in it', moved.every(c => c.moving.includes(a)));
 
     // Widgets alike: the same line round each, as see-through.
+    for (let i = 0; i < 50 && !widgets._notes.ready; i++)
+        await sleep(100);
     widgets.add('note', 900, 600);
     widgets.add('clipboard', 1250, 300);
     await sleep(800);

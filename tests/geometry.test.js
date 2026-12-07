@@ -27,6 +27,8 @@ import {hsvToRgb, rgbToHsv} from '../lib/picker.js';
 import * as Regions from '../lib/regions.js';
 import {cornerKey, CORNER_ACTIONS, CORNERS, migrateCorner} from '../lib/corners.js';
 import {cleanLink, cleanWidgets, MAX_LINKS, MAX_TEXT, newWidget} from '../lib/widgets/data.js';
+import {cleanNote, listed, migrate, preview} from '../lib/widgets/notesData.js';
+import {clusterSpot, middleOf, spotNear} from '../lib/cluster.js';
 import {Pace} from '../lib/pace.js';
 import * as Clip from '../lib/widgets/clipHistory.js';
 import * as NoteText from '../lib/widgets/noteText.js';
@@ -638,9 +640,51 @@ check('hsv round trips', roundTrips, true);
             null, 'note',
         ]).map(w => [w.id, w.kind, w.x, w.width, w.height, w.pinned, w.text?.length ?? null]),
         [['a', 'note', 10, 160, 2000, false, MAX_TEXT], ['d', 'media', 1, 380, 0, true, null]]);
-    check('widgets: a new note is empty, on the canvas', newWidget('note', 1.6, 2, 'n'),
+    check('widgets: a new note widget points at its note', newWidget('note', 1.6, 2, 'n'),
         {id: 'n', kind: 'note', x: 2, y: 2, width: 260, height: 220, pinned: false,
-            onTop: false, text: '', colour: 'theme:3'});
+            onTop: false, noteId: 'n'});
+    check('widgets: a note widget keeps only where it is and which note it shows', cleanWidgets([
+        {id: 'w', kind: 'note', x: 0, y: 0, width: 300, height: 200, noteId: 'note-1',
+            text: 'old', colour: 'theme:1'},
+        {id: 'v', kind: 'note', x: 0, y: 0, noteId: '../x', text: 'kept'},
+    ]).map(w => [w.noteId, w.text, w.colour]), [['note-1', undefined, undefined], [undefined, 'kept', 'theme:0']]);
+    check('widgets: one list of notes', cleanWidgets([
+        {id: 'a', kind: 'notes', x: 0, y: 0}, {id: 'b', kind: 'notes', x: 1, y: 1},
+    ]).map(w => [w.id, w.width, w.height]), [['a', 300, 420]]);
+    {
+        const old = [
+            {id: 'note-a', kind: 'note', x: 1, y: 2, width: 400, height: 300, pinned: true,
+                onTop: false, text: 'Model Yükleme\n./model.sh', colour: 'theme:2', textSize: 17,
+                spans: [[0, 5, 'bold']]},
+            {id: 'note-b', kind: 'note', x: 5, y: 6, width: 260, height: 220, pinned: false,
+                onTop: false, text: '', colour: 'theme:3'},
+            {id: 'c', kind: 'clock', x: 0, y: 0, width: 380, height: 0, pinned: false, onTop: false},
+        ];
+        const moved = migrate(old, new Set(['note-b']), 1000);
+        check('notes: a note widget of before becomes a note, its text and look with it',
+            moved.notes, [{id: 'note-a', text: 'Model Yükleme\n./model.sh', colour: 'theme:2',
+                created: 1000, updated: 1000, spans: [[0, 5, 'bold']], textSize: 17}]);
+        check('notes: and its widget only points at it, where it was',
+            moved.widgets.map(w => [w.id, w.noteId, w.x, w.width, w.pinned, w.text]),
+            [['note-a', 'note-a', 1, 400, true, undefined], ['note-b', 'note-b', 5, 260, false, undefined],
+                ['c', undefined, 0, 380, false, undefined]]);
+        check('notes: moved once only', migrate(moved.widgets, new Set(['note-a', 'note-b'])).notes, []);
+    }
+    check('notes: a note from a file is used only as it should be', [
+        cleanNote({id: 'n1', text: 'x', colour: 'red', created: 5, updated: 7,
+            place: {x: 1.4, y: 2, width: 3, height: 4, pinned: 1}}),
+        cleanNote({id: '../etc', text: 'x'}), cleanNote(null),
+        cleanNote({id: 'n2', text: 7, updated: 'x'}, 9).text,
+    ], [{id: 'n1', text: 'x', colour: 'theme:3', created: 5, updated: 7,
+        place: {x: 1, y: 2, width: 3, height: 4, pinned: false, onTop: false}}, null, null, '']);
+    check('notes: latest changed first, and found by their words',
+        [listed([{id: 'a', text: 'Kedi', updated: 1}, {id: 'b', text: 'köpek', updated: 3},
+            {id: 'c', text: 'Kedi maması', updated: 2}]).map(n => n.id),
+        listed([{id: 'a', text: 'Kedi', updated: 1}, {id: 'c', text: 'kedi maması', updated: 2}],
+            ' kedi ').length],
+        [['b', 'c', 'a'], 2]);
+    check('notes: a card shows the first lines', [preview('a\nb\nc', 2), preview('x'.repeat(10), 6, 4)],
+        ['a\nb', 'xxxx…']);
     check('widgets: images keep a folder, a mode and how long a slide stays', cleanWidgets([
         {id: 'i', kind: 'images', x: 0, y: 0, width: 10, height: 900, folder: '/home/a/Refs',
             mode: 'board', interval: 0.2, onTop: true},
@@ -1042,4 +1086,34 @@ check('themes: the editor offers every background a theme may have',
 
 if (failures)
     imports.system.exit(1);
+{
+    const size = {width: 400, height: 300};
+    const home = {x: 0, y: 0};
+    check('cluster: on an empty canvas, at home', clusterSpot([], size, home, null, 20),
+        {x: -200, y: -150});
+    const first = {x: -200, y: -150, width: 400, height: 300};
+    check('cluster: the second beside the first', clusterSpot([first], size, home, first, 20),
+        {x: 220, y: -150});
+    const second = {x: 220, y: -150, width: 400, height: 300};
+    check('cluster: the third on the other side, not further on',
+        clusterSpot([first, second], size, home, second, 20), {x: -620, y: -150});
+    const third = {x: -620, y: -150, width: 400, height: 300};
+    const fourth = clusterSpot([first, second, third], size, home, first, 20);
+    check('cluster: then above or below the middle, keeping together',
+        fourth.x === -200 && (fourth.y === 170 || fourth.y === -470), true);
+    check('cluster: home free again (all else closed far away): there',
+        clusterSpot([{x: 3000, y: 0, width: 400, height: 300}], size, home, null, 20),
+        {x: -200, y: -150});
+    check('cluster: home of what is there, when not known', middleOf([first, second]),
+        {x: 210, y: 0});
+    check('near: where it is asked, if free', spotNear([first], {width: 100, height: 100},
+        {x: 500, y: 500, width: 100, height: 100}, 20), {x: 500, y: 500});
+    const list = {x: 0, y: 0, width: 300, height: 420};
+    check('near: a note beside its list', spotNear([list], {width: 260, height: 220}, list, 20),
+        {x: 320, y: 0});
+    const note1 = {x: 320, y: 0, width: 260, height: 220};
+    const n2 = spotNear([list, note1], {width: 260, height: 220}, list, 20);
+    check('near: the next not further along the row, but close to the list',
+        n2.x < 320 && Math.hypot(n2.x + 130 - 150, n2.y + 110 - 210) < 600, true);
+}
 print('geometry: all tests passed');

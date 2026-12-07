@@ -75,8 +75,8 @@ export default class GnomeCanvasPreferences extends ExtensionPreferences {
                 'While moving, lines show where it will line up with others'),
             numberRow(settings, 'tidy-gap', 'Gap for arranging and placing', 0, 200,
                 'Between windows, in pixels', 4),
-            switchRow(settings, 'smart-placement', 'Smart placement',
-                'A new window opens in free space'),
+            switchRow(settings, 'smart-placement', 'Keep together',
+                'New windows and widgets go beside the others, around the first one'),
             switchRow(settings, 'groups-enabled', 'Groups',
                 'Right click the empty canvas → New group here'),
         ]);
@@ -84,13 +84,13 @@ export default class GnomeCanvasPreferences extends ExtensionPreferences {
         const forget = new Gtk.Button({label: 'Forget', valign: Gtk.Align.CENTER});
         forget.connect('clicked', () => settings.set_string('layout-data', '{}'));
         const forgetRow = new Adw.ActionRow({
-            title: 'Delete remembered window places',
-            subtitle: 'Only the app’s id and the place are stored',
+            title: 'Delete remembered window sizes',
+            subtitle: 'Only the app’s id and the window’s rectangle are stored',
         });
         forgetRow.add_suffix(forget);
         group(page, 'Layout memory', [
-            switchRow(settings, 'layout-memory', 'Remember window places',
-                'A reopened app returns to its old place'),
+            switchRow(settings, 'layout-memory', 'Remember window sizes',
+                'A reopened app opens at its old size, beside the others; pinned, where it was'),
             forgetRow,
         ]);
 

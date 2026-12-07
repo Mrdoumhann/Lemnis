@@ -746,6 +746,43 @@
 .gnome-canvas-clipboard-small StIcon {
     icon-size: 13px;
 }
+/* The notes widget: a card for each note, in the note's own colour. */
+.gnome-canvas-notes-cards {
+    spacing: 8px;
+}
+.gnome-canvas-notes-card {
+    border-radius: 10px;
+    padding: 6px 10px 10px;
+}
+.gnome-canvas-notes-card:checked {
+    box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.35);
+}
+.gnome-canvas-notes-head {
+    spacing: 4px;
+}
+.gnome-canvas-notes-date {
+    font-size: 11px;
+}
+.gnome-canvas-notes-delete {
+    border-radius: 7px;
+    padding: 4px;
+    font-size: 12px;
+}
+.gnome-canvas-notes-delete StIcon {
+    icon-size: 13px;
+}
+.gnome-canvas-notes-delete:hover {
+    background-color: rgba(0, 0, 0, 0.15);
+}
+.gnome-canvas-notes-confirm {
+    padding: 3px 8px;
+    font-weight: bold;
+    background-color: rgba(192, 28, 40, 0.85);
+    color: #ffffff;
+}
+.gnome-canvas-notes-text {
+    font-size: 13px;
+}
 .gnome-canvas-clipboard-empty {
     font-size: 13px;
     padding: 6px 8px;
