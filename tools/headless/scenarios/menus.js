@@ -22,6 +22,7 @@ export default async ({check, sleep, ext, window, mouse, shot, root}) => {
     check('of GNOME\'s own only Settings, first', labels[0] === 'Settings' &&
         !labels.includes('Display Settings') && !labels.some(l => l.startsWith('Change Background')),
         labels.join(', '));
+    check('no Show all: Reveal windows does it', !labels.includes('Show all'));
     check('no Resize every window, no New group here', !labels.includes('Resize every window') &&
         !labels.includes('New group here'), labels.join(', '));
     check('nothing set apart above Settings',
@@ -70,7 +71,7 @@ export default async ({check, sleep, ext, window, mouse, shot, root}) => {
 
     menu.open();
     await sleep(400);
-    const other = menu._getMenuItems().find(i => i.label?.text === 'Show all');
+    const other = menu._getMenuItems().find(i => i.label?.text === 'Reveal windows');
     mouse.move(...centre(widgets));
     await sleep(400);
     mouse.move(...centre(other));
