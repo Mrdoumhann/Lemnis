@@ -313,15 +313,6 @@ check('free spot goes right',
     check('a frame with a title has the title top on the grid', (f.y - 32) % 40 === 0 && f.y <= 260, true);
     check('and still holds what it is around', f.y + f.height >= 640, true);
 }
-{
-    const home = rect(0, 0, 1920, 1080);
-    check('a remembered place near home is kept',
-        Arrange.recalled(rect(-680, 120, 2528, 1320), [home], 540), true);
-    check('one far off is not',
-        Arrange.recalled(rect(-3240, -3040, 1264, 1320), [home], 540), false);
-    check('one near another window is kept',
-        Arrange.recalled(rect(4200, 0, 800, 600), [home, rect(3000, 0, 1000, 800)], 540), true);
-}
 
 const around = [rect(0, 0), rect(1000, 50), rect(2500, 0), rect(0, 900), rect(-1200, -100)];
 check('neighbour right', Arrange.neighbor(around, around[0], 'right'), 1);
@@ -383,13 +374,11 @@ check('hsv round trips', roundTrips, true);
     check('no preset for the app size', Sizes.presetSize(box, {width: 'app', height: 'full'}), null);
     const natural = {width: 6000, height: 700};
     const sizes = {
-        natural, box, rule: {width: 100, height: 110}, remembered: {width: 200, height: 210},
+        natural, box, rule: {width: 100, height: 110},
         fallback: {width: 300, height: 310},
     };
     check('rule first', Sizes.openingSize(sizes), {width: 100, height: 110});
-    check('then remembered', Sizes.openingSize({...sizes, rule: null}),
-        {width: 200, height: 210});
-    check('then the default', Sizes.openingSize({...sizes, rule: null, remembered: null}),
+    check('then the default', Sizes.openingSize({...sizes, rule: null}),
         {width: 300, height: 310});
     check('then the app, limited', Sizes.openingSize({natural, box}),
         {width: 4768, height: 700});

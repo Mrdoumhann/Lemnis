@@ -24,7 +24,6 @@ import {Groups} from './lib/groups.js';
 import {HotCorner} from './lib/hotCorner.js';
 import {Input} from './lib/input.js';
 import {Launcher} from './lib/launcher.js';
-import {LayoutMemory} from './lib/memory.js';
 import {Minimap} from './lib/minimap.js';
 import {OverviewBackdrop} from './lib/overviewBackdrop.js';
 import {Motion} from './lib/motion.js';
@@ -91,7 +90,7 @@ export default class GnomeCanvasExtension extends Extension {
             this._arranger);
         this._desktop = new Desktop(canvas, this._settings, menu => this._fillMenu(menu),
             menu => this._fillSelectionMenu(menu));
-        this._groups = this._memory = this._ring = this._dock = this._pins = null;
+        this._groups = this._ring = this._dock = this._pins = null;
         this._widgets = null;
         this._hotCorner = null;
         this._single = null;
@@ -135,18 +134,13 @@ export default class GnomeCanvasExtension extends Extension {
             this._ring?.sync();
             this._dock?.updateMinimaps();
             this._dock?.sync();
-            this._memory?.schedule();
             this._hotCorner?.refresh();
         };
         canvas.onWindowRemoved = entry => {
             this._lastClose = GLib.get_monotonic_time();
-            this._memory?.forget(entry);
             this._pins?.sync();
         };
-        // A remembered place wins over a free one, if it is near the others.
-        canvas.placer = (entry, size, monitor) =>
-            this._arranger.recall(entry, this._memory?.claim(entry) ?? null, monitor) ??
-            this._arranger.place(entry, size, monitor);
+        canvas.placer = (entry, size, monitor) => this._arranger.place(entry, size, monitor);
         canvas.sizes = new WindowSizes(this._settings, i => canvas.areaFor(i), () => ({
             primary: Main.layoutManager.primaryIndex,
             count: Main.layoutManager.monitors.length,
@@ -273,7 +267,6 @@ export default class GnomeCanvasExtension extends Extension {
             }
         };
         const canvas = this._canvas;
-        this._memory = start('layout memory', () => new LayoutMemory(canvas, this._settings));
         this._groups = start('groups', () =>
             new Groups(canvas, this._motion, this._desktop.layer, this._settings, this.path));
         this._widgets = start('widgets', () => new Widgets(canvas, this._motion,
@@ -482,7 +475,6 @@ export default class GnomeCanvasExtension extends Extension {
         });
         this._hiddenPins = null;
         // Saved while the windows are still where the user put them.
-        step('the memory', () => this._memory?.destroy());
         step('the dock', () => this._dock?.destroy());
         this._dock = null;
         // First: while it is open it holds all input.
@@ -495,7 +487,7 @@ export default class GnomeCanvasExtension extends Extension {
         step('the pins', () => this._pins?.destroy());
         step('the single workspace', () => this._single?.destroy());
         this._single = null;
-        this._memory = this._groups = this._ring = this._pins = null;
+        this._groups = this._ring = this._pins = null;
         step('the toast', () => removeToast());
         step('the launcher', () => this._removeLauncher());
         step('the theme', () => this._themeStyle?.destroy());

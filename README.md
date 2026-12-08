@@ -52,7 +52,7 @@ Claude.*
   windows or in front of them.
 - **Welcome screen:** after logging in, one button takes you to the canvas.
 - **Layout tools:** named, coloured groups; tidy and undo; grid snapping; new
-  windows and widgets keep together; apps reopen at their old size.
+  windows and widgets keep together.
 - **App menu on Super, with the dock:** type to search, with GNOME's own app folders.
 - **Hand-picked themes** that colour the whole extension, a custom theme with
   every colour open, and, if you like, GNOME apps in the same colours.
@@ -354,12 +354,12 @@ dock's surface offers what has been hidden.
   1/3 or 1/5 as 25%, a height of 1/3 as 50%.
 - The preferences' "Window sizes" page gives apps their own preset, picked from
   the installed apps, and one for all the others.
-- A new window takes the first of: its app's preset, the size remembered for the
-  app, the default preset, the size the app asks for. Pop-ups only keep to the
+- A new window takes the first of: its app's preset, the default preset, the
+  size the app asks for. Pop-ups only keep to the
   largest size. Resizing by hand stays free up to it.
 - "Reset size" in a window's menu (right click on its title bar, or Alt+Space)
   gives it back the first of: its app's preset, the default preset, the size it
-  first opened with. Remembered sizes do not count. Pop-ups and dialogs go back
+  first opened with. Pop-ups and dialogs go back
   to their own size. It keeps its middle. Apps that draw their own title bar
   menu do not show it there.
 - Maximising makes a window the largest size on the canvas and shows it at 100%;
@@ -446,8 +446,8 @@ from the dock always gets a new Files window, in the middle of the view.
   stay where they are on the screen, at their own size, while the canvas moves
   and zooms under them, and are used, moved and resized as usual. A pin on the
   corner shows it; clicking the pin, or Unpin on a selection's menu, puts
-  the window back on the canvas where it is seen. Pinned windows reopen pinned,
-  and Tidy, Show all and groups leave them alone.
+  the window back on the canvas where it is seen. Tidy, Show all and groups
+  leave them alone.
 - **Widgets:** right click the empty canvas, "Add widget": Notes, a clock with
   the month, a system monitor (processor, memory, graphics cards and network
   over the last two minutes), what is playing, Images, YouTube or Clipboard. All look

@@ -131,12 +131,10 @@
     <key name="dock-shortcuts-data" type="s"><default>'[]'</default></key>
     <key name="dock-apps-icon" type="s"><choices><choice value="system"/><choice value="lemnis"/><choice value="file"/></choices><default>'system'</default></key>
     <key name="dock-apps-icon-file" type="s"><default>''</default></key>
-    <key name="layout-memory" type="b"><default>true</default></key>
     <key name="smart-placement" type="b"><default>true</default></key>
     <key name="groups-enabled" type="b"><default>true</default></key>
     <key name="bookmarks" type="b"><default>true</default></key>
     <key name="keyboard-nav" type="b"><default>true</default></key>
-    <key name="layout-data" type="s"><default>'{}'</default></key>
     <key name="groups-data" type="s"><default>'[]'</default></key>
     <key name="widgets-data" type="s"><default>'[]'</default></key>
     <key name="bookmarks-data" type="s"><default>'{}'</default></key>
