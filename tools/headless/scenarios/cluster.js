@@ -73,16 +73,6 @@ export default async ({check, sleep, ext, mouse, window}) => {
     check('and the camera goes to it', canvas.shownShare(canvas.screenRect(canvas.entryFor(e))) > 0.9);
     all.push(re);
 
-    // A remembered place is not used, only its size.
-    const entryA = canvas.entryFor(a);
-    const farSlot = lemnis._arranger.recall(entryA, {x: -7000, y: 8000, width: 700, height: 450},
-        canvas.currentMonitor);
-    check(`a remembered place far from the rest is not used (${farSlot.x},${farSlot.y})`,
-        Math.hypot(farSlot.x - ra.x, farSlot.y - ra.y) < 1500 && farSlot.width === 700);
-    const onB = lemnis._arranger.recall(entryA, {...rb, width: 700, height: 450}, canvas.currentMonitor);
-    check('nor one over another window', !overlap({...onB}, rb));
-    check('the remembered size is kept', onB.width === 700 && onB.height === 450);
-
     // A widget under the pointer, over a window: beside it instead.
     const [sx, sy] = canvas.screenRect(canvas.entryFor(a)).x !== undefined
         ? [canvas.screenRect(canvas.entryFor(a)).x + 20, canvas.screenRect(canvas.entryFor(a)).y + 20]

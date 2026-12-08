@@ -81,19 +81,6 @@ export default class GnomeCanvasPreferences extends ExtensionPreferences {
                 'Right click the empty canvas → New group here'),
         ]);
 
-        const forget = new Gtk.Button({label: 'Forget', valign: Gtk.Align.CENTER});
-        forget.connect('clicked', () => settings.set_string('layout-data', '{}'));
-        const forgetRow = new Adw.ActionRow({
-            title: 'Delete remembered window sizes',
-            subtitle: 'Only the app’s id and the window’s rectangle are stored',
-        });
-        forgetRow.add_suffix(forget);
-        group(page, 'Layout memory', [
-            switchRow(settings, 'layout-memory', 'Remember window sizes',
-                'A reopened app opens at its old size, beside the others; pinned, where it was'),
-            forgetRow,
-        ]);
-
         group(page, 'Mouse', [
             choiceRow(settings, 'window-modifier', 'Window key',
                 [['super', 'Super'], ['alt', 'Alt']]),
