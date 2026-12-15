@@ -1,0 +1,7 @@
+# QEMU with a window, for core/vm/dev.py; the one here may have none.
+FROM registry.fedoraproject.org/fedora:44
+RUN dnf -y install --setopt=install_weak_deps=False \
+        qemu-system-x86-core qemu-ui-gtk qemu-ui-opengl \
+        qemu-device-display-virtio-vga-gl qemu-device-display-virtio-gpu-gl \
+        mesa-dri-drivers mesa-libEGL adwaita-sans-fonts adwaita-cursor-theme \
+    && dnf clean all

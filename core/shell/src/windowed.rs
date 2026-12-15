@@ -3,7 +3,7 @@
 use smithay::{
     backend::{
         egl::EGLDevice,
-        renderer::{gles::GlesRenderer, ImportDma, ImportEgl, ImportMemWl},
+        renderer::{gles::GlesRenderer, ImportDma, ImportEgl},
         winit::{self, WinitEvent},
     },
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
@@ -16,7 +16,7 @@ use smithay::{
     wayland::dmabuf::{DmabufFeedbackBuilder, DmabufState},
 };
 
-use crate::{render::Scene, state::Lemnis};
+use crate::{backend::Backend, render::Scene, state::Lemnis};
 
 pub fn start(
     event_loop: &EventLoop<'static, Lemnis>,
@@ -63,9 +63,8 @@ pub fn start(
     }
 
     let scene = Scene::new(backend.renderer(), &output)?;
-    let mut state = Lemnis::new(event_loop, display, backend, output, scene, (dmabuf, global))?;
-    let formats = state.backend.renderer().shm_formats();
-    state.protocols.shm.update_formats(formats);
+    let backend = Backend::Window(Box::new(backend));
+    let state = Lemnis::new(event_loop, display, backend, output, scene, (dmabuf, Some(global)))?;
 
     event_loop.handle().insert_source(events, |event, _, state| match event {
         WinitEvent::Resized { size, scale_factor } => {

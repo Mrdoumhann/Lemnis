@@ -1,0 +1,9 @@
+# Commands from the computer around, a line each, run as the user of Lemnis.
+[Unit]
+After=multi-user.target
+[Service]
+ExecStart=/usr/local/bin/lemnis-bridge
+Restart=always
+RestartSec=1
+[Install]
+WantedBy=multi-user.target

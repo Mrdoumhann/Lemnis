@@ -88,9 +88,10 @@ fn describe(state: &Lemnis) -> Value {
             }))
         })
         .collect();
-    let (c, a) = (state.camera, state.area());
+    let (c, a, p) = (state.camera, state.area(), state.input.pointer);
     json!({
         "camera": {"x": c.x, "y": c.y, "zoom": c.zoom}, "moving": state.motion.busy(),
         "screen": {"width": a.width, "height": a.height}, "windows": windows,
+        "pointer": {"x": p.x, "y": p.y},
     })
 }

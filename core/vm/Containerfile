@@ -1,0 +1,24 @@
+# The computer Lemnis is tried on without GNOME: core/vm/build.sh makes its
+# disk from this. The same image compiles Lemnis, so that the two agree.
+FROM registry.fedoraproject.org/fedora:44
+RUN dnf -y install --setopt=install_weak_deps=False \
+        kernel-core kernel-modules dracut e2fsprogs systemd systemd-udev systemd-pam \
+        dbus-broker polkit util-linux passwd procps-ng socat \
+        cargo gcc pkgconf-pkg-config libseat-devel libinput-devel mesa-libgbm-devel \
+        systemd-devel libxkbcommon-devel wayland-devel \
+        mesa-dri-drivers mesa-libEGL mesa-libGLES libseat libinput \
+        foot gnome-text-editor gjs gtk4 libadwaita \
+        adwaita-cursor-theme adwaita-icon-theme adwaita-sans-fonts adwaita-mono-fonts \
+    && dnf clean all
+# A start-up disk for any computer, not for the one it is made on.
+RUN kernel=$(ls /usr/lib/modules) \
+    && dracut --no-hostonly --force --add-drivers "virtio_blk virtio_pci ext4 bochs" \
+        /boot/lemnis-initrd "$kernel" \
+    && cp "/usr/lib/modules/$kernel/vmlinuz" /boot/lemnis-kernel \
+    && chmod a+r /boot/lemnis-*
+RUN useradd -m tester && passwd -d tester && passwd -d root
+COPY guest/ /
+RUN mkdir -p /opt/lemnis && chown -R tester:tester /home/tester && chmod 755 /usr/local/bin/* \
+    && ln -sf /dev/null /etc/systemd/system/systemd-firstboot.service \
+    && systemctl set-default multi-user.target \
+    && systemctl enable lemnis-bridge.service

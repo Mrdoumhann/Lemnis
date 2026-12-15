@@ -9,7 +9,7 @@ use std::{
 
 use lemnis_canvas::{camera, place, Camera, Motion, Point, Rect};
 use smithay::{
-    backend::{renderer::gles::GlesRenderer, winit::WinitGraphicsBackend},
+    backend::renderer::ImportMemWl,
     desktop::{PopupManager, Window, WindowSurfaceType},
     input::{pointer::CursorImageStatus, Seat, SeatState},
     output::Output,
@@ -39,7 +39,7 @@ use smithay::{
     },
 };
 
-use crate::{input::Input, render::Scene};
+use crate::{backend::Backend, input::Input, render::Scene};
 
 /// Between windows placed beside each other.
 const GAP: f64 = 24.0;
@@ -87,7 +87,8 @@ pub struct Protocols {
     pub primary: PrimarySelectionState,
     pub activation: XdgActivationState,
     pub dmabuf: DmabufState,
-    pub _dmabuf_global: DmabufGlobal,
+    /// None where the processor draws: apps then share plain memory.
+    pub _dmabuf_global: Option<DmabufGlobal>,
     pub _output: OutputManagerState,
     pub _decoration: XdgDecorationState,
     pub _viewporter: ViewporterState,
@@ -108,7 +109,7 @@ pub struct Lemnis {
     pub cursor: CursorImageStatus,
     pub dnd_icon: Option<WlSurface>,
 
-    pub backend: WinitGraphicsBackend<GlesRenderer>,
+    pub backend: Backend,
     pub output: Output,
     pub scene: Scene,
     pub dirty: bool,
@@ -128,12 +129,13 @@ impl Lemnis {
     pub fn new(
         event_loop: &EventLoop<'static, Self>,
         display: Display<Self>,
-        backend: WinitGraphicsBackend<GlesRenderer>,
+        mut backend: Backend,
         output: Output,
         scene: Scene,
-        dmabuf: (DmabufState, DmabufGlobal),
+        dmabuf: (DmabufState, Option<DmabufGlobal>),
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let dh = display.handle();
+        let formats = backend.renderer().shm_formats();
         let mut seats = SeatState::new();
         let mut seat = seats.new_wl_seat(&dh, "seat0");
         // The layout comes from XKB_DEFAULT_LAYOUT and the like.
@@ -158,7 +160,7 @@ impl Lemnis {
             seats,
         };
         let socket = Self::listen(event_loop, display)?;
-        Ok(Self {
+        let mut state = Self {
             display: dh,
             socket,
             signal: event_loop.get_signal(),
@@ -166,7 +168,7 @@ impl Lemnis {
             protocols,
             popups: PopupManager::default(),
             seat,
-            input: Input::from_env(),
+            input: Input::from_env(backend.windowed()),
             cursor: CursorImageStatus::default_named(),
             dnd_icon: None,
             backend,
@@ -180,7 +182,10 @@ impl Lemnis {
             last_step: None,
             home: None,
             children: Vec::new(),
-        })
+        };
+        state.protocols.shm.update_formats(formats);
+        state.input.pointer = state.area().centre();
+        Ok(state)
     }
 
     fn listen(
@@ -230,7 +235,7 @@ impl Lemnis {
 
     /// The screen, in its own units.
     pub fn area(&self) -> Rect {
-        let size = self.backend.window_size().to_f64();
+        let size = self.output.current_mode().map(|m| m.size).unwrap_or_default().to_f64();
         let scale = self.scale();
         Rect::new(0.0, 0.0, size.w / scale, size.h / scale)
     }
@@ -449,8 +454,8 @@ impl Lemnis {
     pub fn after_events(&mut self) {
         self.windows.retain(|p| p.window.alive());
         self.popups.cleanup();
-        if self.dirty || self.motion.busy() {
-            self.backend.window().request_redraw();
+        if (self.dirty || self.motion.busy()) && self.backend.ready() {
+            self.draw();
         }
         if let Err(e) = self.display.flush_clients() {
             tracing::warn!("writing to the apps failed: {e}");

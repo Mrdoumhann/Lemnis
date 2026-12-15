@@ -12,6 +12,7 @@ use smithay::{
     backend::input::{
         AbsolutePositionEvent, Axis, AxisSource, ButtonState, InputBackend, InputEvent,
         KeyState, KeyboardKeyEvent, Keycode, PointerAxisEvent, PointerButtonEvent,
+        PointerMotionEvent,
     },
     desktop::{PopupManager, Window},
     input::{
@@ -77,11 +78,13 @@ pub struct Input {
 }
 
 impl Input {
-    /// LEMNIS_MOD: alt (in a window, where the desktop keeps Super) or super.
-    pub fn from_env() -> Self {
+    /// LEMNIS_MOD: alt or super. In a window the desktop around keeps Super.
+    pub fn from_env(windowed: bool) -> Self {
         let modifier = match std::env::var("LEMNIS_MOD").as_deref() {
             Ok("super") => Modifier::Super,
-            _ => Modifier::Alt,
+            Ok("alt") => Modifier::Alt,
+            _ if windowed => Modifier::Alt,
+            _ => Modifier::Super,
         };
         Self {
             modifier,
@@ -118,6 +121,10 @@ enum Action {
     Go(f64, f64),
     Next,
     Fill,
+    /// To another of the computer's terminals.
+    #[cfg(feature = "screen")]
+    Switch(i32),
+    Quit,
 }
 
 impl Lemnis {
@@ -136,6 +143,12 @@ impl Lemnis {
     pub fn handle_input<B: InputBackend>(&mut self, event: InputEvent<B>) {
         match event {
             InputEvent::Keyboard { event } => self.key::<B>(event),
+            InputEvent::PointerMotion { event } => {
+                self.input.pointer.x += event.delta_x();
+                self.input.pointer.y += event.delta_y();
+                self.keep_pointer_in();
+                self.pointer_moved();
+            }
             InputEvent::PointerMotionAbsolute { event } => {
                 let area = self.area();
                 let size = Size::from((area.width as i32, area.height as i32));
@@ -151,12 +164,20 @@ impl Lemnis {
         }
     }
 
+    pub fn keep_pointer_in(&mut self) {
+        let area = self.area();
+        let p = &mut self.input.pointer;
+        p.x = p.x.clamp(0.0, (area.width - 1.0).max(0.0));
+        p.y = p.y.clamp(0.0, (area.height - 1.0).max(0.0));
+    }
+
     // ---- keyboard -------------------------------------------------------
 
     fn key<B: InputBackend>(&mut self, event: B::KeyboardKeyEvent) {
         let Some(keyboard) = self.seat.get_keyboard() else { return };
         let (code, pressed) = (event.key_code(), event.state() == KeyState::Pressed);
         let time = self.now();
+        let windowed = self.backend.windowed();
         let action = keyboard.input(self, code, event.state(), Self::serial(), time, |state, mods, k| {
             if !pressed {
                 return if state.input.taken.remove(&code) {
@@ -164,6 +185,22 @@ impl Lemnis {
                 } else {
                     FilterResult::Forward
                 };
+            }
+            // The ways out, whatever an app or Lemnis itself is doing.
+            if !windowed && mods.ctrl && mods.alt {
+                #[cfg(feature = "screen")]
+                let switch = k.modified_sym().raw().wrapping_sub(key::KEY_XF86Switch_VT_1);
+                let plain = k.raw_latin_sym_or_raw_current_sym().map(|s| s.raw());
+                let way = match plain {
+                    #[cfg(feature = "screen")]
+                    _ if switch < 12 => Some(Action::Switch(switch as i32 + 1)),
+                    Some(key::KEY_BackSpace) => Some(Action::Quit),
+                    _ => None,
+                };
+                if let Some(way) = way {
+                    state.input.taken.insert(code);
+                    return FilterResult::Intercept(Some(way));
+                }
             }
             if !state.input.held(mods) || mods.ctrl {
                 return FilterResult::Forward;
@@ -199,6 +236,13 @@ impl Lemnis {
             Action::Terminal => {
                 let terminal = std::env::var("LEMNIS_TERMINAL").unwrap_or_else(|_| "alacritty".into());
                 self.spawn(&[terminal]);
+            }
+            Action::Quit => self.signal.stop(),
+            #[cfg(feature = "screen")]
+            Action::Switch(vt) => {
+                if let crate::backend::Backend::Screen(screen) = &mut self.backend {
+                    screen.change_vt(vt);
+                }
             }
             Action::Close => {
                 if let Some(window) = &self.focused {
@@ -307,6 +351,7 @@ impl Lemnis {
             None => {}
         }
         self.refresh_pointer();
+        self.dirty |= self.draws_pointer();
     }
 
     /// Ask an app for a size it can take.

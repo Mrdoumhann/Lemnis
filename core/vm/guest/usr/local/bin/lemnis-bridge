@@ -1,0 +1,20 @@
+#!/bin/bash
+# Runs each line it is sent and answers with the output and a line "--end".
+# "root: ..." is run as root.
+port=/dev/virtio-ports/lemnis
+until [[ -e $port ]]; do sleep 0.2; done
+exec 3<>"$port"
+stty raw -echo <&3 2>/dev/null
+# With nobody at the other end there is nothing to read: wait for the next one.
+while true; do
+    if ! IFS= read -r line <&3; then
+        sleep 0.2
+    elif [[ $line == root:* ]]; then
+        bash -c "${line#root:}" </dev/null >&3 2>&1
+        echo "--end" >&3
+    else
+        runuser -u tester -- env XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/tester \
+            bash -c "$line" </dev/null >&3 2>&1
+        echo "--end" >&3
+    fi
+done

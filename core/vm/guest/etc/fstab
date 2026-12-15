@@ -1,0 +1,1 @@
+lemnis /opt/lemnis 9p trans=virtio,version=9p2000.L,ro,nofail 0 0

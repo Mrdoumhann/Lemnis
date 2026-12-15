@@ -10,11 +10,21 @@ repository.workspace = true
 name = "lemnis"
 path = "src/main.rs"
 
+[features]
+# On the screen itself, not in a window. Needs libseat, libinput, libgbm.
+screen = [
+    "smithay/backend_gbm",
+    "smithay/backend_libinput",
+    "smithay/backend_session_libseat",
+    "smithay/backend_udev",
+]
+
 [dependencies]
 lemnis-canvas = { path = "../canvas" }
 serde_json = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+xcursor = "0.3"
 
 [dependencies.smithay]
 version = "0.7.0"

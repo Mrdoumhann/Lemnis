@@ -1,13 +1,15 @@
 //! Drawing the canvas: its grid, the windows at the camera's zoom, the ring
 //! around the one in use, and what hangs on the pointer.
 
-use std::sync::Mutex;
+use std::{collections::HashMap, sync::Mutex};
 
 use lemnis_canvas::{camera::grid_spacing, Rect};
 use smithay::{
+    backend::allocator::Fourcc,
     backend::renderer::{
         damage::OutputDamageTracker,
         element::{
+            memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
             surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement},
             utils::RescaleRenderElement,
             AsRenderElements, Kind,
@@ -19,7 +21,7 @@ use smithay::{
     },
     input::pointer::{CursorIcon, CursorImageAttributes, CursorImageStatus},
     output::Output,
-    utils::{IsAlive, Logical, Physical, Point, Rectangle, Scale},
+    utils::{IsAlive, Logical, Physical, Point, Rectangle, Scale, Transform},
     wayland::compositor::with_states,
 };
 
@@ -30,6 +32,7 @@ smithay::backend::renderer::element::render_elements! {
     Window=RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
     Pointer=WaylandSurfaceRenderElement<GlesRenderer>,
     Shape=PixelShaderElement,
+    Named=MemoryRenderBufferRenderElement<GlesRenderer>,
 }
 
 /// Both shaders count in screen pixels from the element's top left.
@@ -77,6 +80,8 @@ pub struct Scene {
     grid_is: Option<[f32; 6]>,
     ring_is: Option<(Rectangle<i32, Logical>, f32)>,
     cursor: Option<CursorIcon>,
+    /// The theme's pictures of the pointer, as they were asked for.
+    pointers: HashMap<CursorIcon, Option<Picture>>,
 }
 
 impl Scene {
@@ -101,8 +106,37 @@ impl Scene {
             grid_is: None,
             ring_is: None,
             cursor: None,
+            pointers: HashMap::new(),
         })
     }
+}
+
+#[derive(Clone)]
+struct Picture {
+    buffer: MemoryRenderBuffer,
+    size: (i32, i32),
+    hotspot: Point<f64, Physical>,
+}
+
+/// The pointer's picture from the theme (XCURSOR_THEME), for a size in pixels.
+/// One that moves is still for now.
+fn picture(icon: CursorIcon, size: f64) -> Option<Picture> {
+    let names = std::env::var("XCURSOR_THEME").into_iter();
+    let path = names.chain(["default".into(), "Adwaita".into()]).find_map(|theme| {
+        let theme = xcursor::CursorTheme::load(&theme);
+        let names = std::iter::once(icon.name()).chain(icon.alt_names().iter().copied());
+        names.chain(["default", "left_ptr"]).find_map(|name| theme.load_icon(name))
+    });
+    let images = path.and_then(|p| std::fs::read(p).ok()).and_then(|f| xcursor::parser::parse_xcursor(&f));
+    let image = images?.into_iter().min_by_key(|i| (i.size as f64 - size).abs() as u32)?;
+    let (width, height) = (image.width as i32, image.height as i32);
+    Some(Picture {
+        buffer: MemoryRenderBuffer::from_slice(
+            &image.pixels_rgba, Fourcc::Argb8888, (width, height), 1, Transform::Normal, None,
+        ),
+        size: (width, height),
+        hotspot: (image.xhot as f64, image.yhot as f64).into(),
+    })
 }
 
 impl Lemnis {
@@ -183,24 +217,41 @@ impl Lemnis {
         }
         let pointer = Point::<f64, Logical>::from((self.input.pointer.x, self.input.pointer.y));
 
-        let age = self.backend.buffer_age().unwrap_or(0);
-        let drawn = {
-            let (renderer, mut target) = match self.backend.bind() {
-                Ok(bound) => bound,
-                Err(e) => {
-                    tracing::error!("nothing to draw on: {e}");
-                    return;
-                }
-            };
+        let named = match self.cursor {
+            CursorImageStatus::Named(icon) if !self.backend.windowed() => {
+                let size = 24.0 * self.scale();
+                let found = self.scene.pointers.entry(icon).or_insert_with(|| picture(icon, size));
+                found.clone()
+            }
+            _ => None,
+        };
+
+        let (windows, focused) = (&self.windows, &self.focused);
+        let (grid, around) = (self.scene.grid.clone(), self.scene.ring.clone());
+        self.backend.show(&mut self.scene.damage, |renderer| {
             // The topmost first.
             let mut elements: Vec<Element> = Vec::new();
+            if let Some(Picture { buffer, size, hotspot }) = &named {
+                let at = pointer.to_physical(scale) - *hotspot;
+                // One pixel of the theme's is one of the screen's.
+                let size = Point::<i32, Physical>::from(*size).to_f64().to_logical(scale);
+                let size = (size.x.round() as i32, size.y.round() as i32).into();
+                let drawn = MemoryRenderBufferRenderElement::from_buffer(
+                    renderer, at.to_i32_round::<i32>().to_f64(), buffer, None, None,
+                    Some(size), Kind::Cursor,
+                );
+                match drawn {
+                    Ok(drawn) => elements.push(drawn.into()),
+                    Err(e) => tracing::warn!("the pointer is not drawn: {e}"),
+                }
+            }
             for (surface, hotspot) in &hanging {
                 let at = (pointer - hotspot.to_f64()).to_physical(scale).to_i32_round();
                 elements.extend(render_elements_from_surface_tree(
                     renderer, surface, at, scale, 1.0, Kind::Cursor,
                 ));
             }
-            for p in self.windows.iter().rev() {
+            for p in windows.iter().rev() {
                 let Some(at) = p.at else { continue };
                 let origin = at - p.window.geometry().loc;
                 let corner = Point::<f64, Logical>::from((
@@ -208,8 +259,8 @@ impl Lemnis {
                     origin.y as f64 - camera.y,
                 ));
                 let corner: Point<i32, Physical> = corner.to_physical(scale).to_i32_round();
-                if ring && self.focused.as_ref() == Some(&p.window) {
-                    elements.push(self.scene.ring.clone().into());
+                if ring && focused.as_ref() == Some(&p.window) {
+                    elements.push(around.clone().into());
                 }
                 let parts: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
                     p.window.render_elements(renderer, corner, scale, 1.0);
@@ -218,22 +269,20 @@ impl Lemnis {
                     Element::Window(RescaleRenderElement::from_element(e, Point::default(), zoom))
                 }));
             }
-            elements.push(self.scene.grid.clone().into());
-            self.scene
-                .damage
-                .render_output(renderer, &mut target, age, &elements, [0.07, 0.07, 0.09, 1.0])
-                .map(|r| r.damage.cloned())
-        };
-        match drawn {
-            Ok(Some(damage)) => {
-                if let Err(e) = self.backend.submit(Some(&damage)) {
-                    tracing::error!("a picture was not shown: {e}");
-                }
-            }
-            Ok(None) => {}
-            Err(e) => tracing::error!("drawing failed: {e}"),
-        }
+            elements.push(grid.into());
+            elements
+        });
         self.send_frames();
+    }
+
+    /// Whether a picture is needed for the pointer to be seen where it is.
+    pub fn draws_pointer(&self) -> bool {
+        self.dnd_icon.is_some()
+            || match self.cursor {
+                CursorImageStatus::Hidden => false,
+                CursorImageStatus::Named(_) => !self.backend.windowed(),
+                CursorImageStatus::Surface(_) => true,
+            }
     }
 
     /// The desktop Lemnis runs in draws the pointer, by name; one an app drew
@@ -244,11 +293,7 @@ impl Lemnis {
             _ => None,
         };
         if self.scene.cursor != named || self.cursor != image {
-            let window = self.backend.window();
-            window.set_cursor_visible(named.is_some());
-            if let Some(icon) = named {
-                window.set_cursor(icon);
-            }
+            self.backend.set_cursor(named);
             self.scene.cursor = named;
             self.cursor = image;
             self.dirty = true;

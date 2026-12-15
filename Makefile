@@ -21,7 +21,7 @@ pack: test
 pack-ego: test
 	tools/pack-ego.sh
 
-.PHONY: saved-themes test pack pack-ego dev themes thumbnails headless
+.PHONY: saved-themes test pack pack-ego dev vm themes thumbnails headless
 
 # Every scenario in tools/headless/scenarios, each in a headless GNOME Shell of
 # its own; S=name runs one.
@@ -30,6 +30,11 @@ headless:
 
 dev: saved-themes
 	./tools/dev.sh
+
+# Lemnis without GNOME, in a virtual computer in a window; again, with the
+# window open, puts the new Lemnis in it.
+vm:
+	python3 -B core/vm/dev.py
 
 # The theme editor, in the browser; what it saves goes to themes/curated.json.
 themes:

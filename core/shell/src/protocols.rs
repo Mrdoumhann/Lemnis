@@ -345,6 +345,13 @@ impl SeatHandler for Lemnis {
         self.show_cursor(image);
     }
 
+    #[cfg(feature = "screen")]
+    fn led_state_changed(&mut self, _: &Seat<Self>, leds: smithay::input::keyboard::LedState) {
+        if let crate::backend::Backend::Screen(screen) = &mut self.backend {
+            screen.set_leds(leds);
+        }
+    }
+
     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
         let client = focused.and_then(|s| self.display.get_client(s.id()).ok());
         set_data_device_focus(&self.display, seat, client.clone());

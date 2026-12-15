@@ -1,12 +1,16 @@
 //! Lemnis without GNOME: a Wayland compositor whose desktop is an endless
-//! canvas. For now it runs in a window of the desktop in use.
+//! canvas. In a window of the desktop in use; or, when there is none and it is
+//! built with the `screen` feature, on the screen itself.
 //!
 //!   lemnis [command [argument ...]]     what to open first
 
+mod backend;
 mod control;
 mod input;
 mod protocols;
 mod render;
+#[cfg(feature = "screen")]
+mod screen;
 mod state;
 mod windowed;
 
@@ -24,7 +28,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut event_loop = EventLoop::try_new()?;
     let display = Display::new()?;
-    let mut state = windowed::start(&event_loop, display)?;
+    #[cfg(feature = "screen")]
+    let start = match ["WAYLAND_DISPLAY", "DISPLAY"].iter().any(|v| std::env::var_os(v).is_some()) {
+        true => windowed::start,
+        false => screen::start,
+    };
+    #[cfg(not(feature = "screen"))]
+    let start = windowed::start;
+    let mut state = start(&event_loop, display)?;
     control::listen(&event_loop.handle(), &state.socket)?;
     tracing::info!(socket = ?state.socket, "ready");
 
