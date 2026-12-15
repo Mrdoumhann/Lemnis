@@ -4,3 +4,4 @@ schemas/gschemas.compiled
 themes/curated.json.bak
 themes/curated.json.new
 .headless/
+core/target/

@@ -1,0 +1,22 @@
+[package]
+name = "lemnis-shell"
+description = "Lemnis without GNOME: a Wayland compositor whose desktop is an endless canvas"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "lemnis"
+path = "src/main.rs"
+
+[dependencies]
+lemnis-canvas = { path = "../canvas" }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dependencies.smithay]
+version = "0.7.0"
+default-features = false
+features = ["backend_winit", "backend_egl", "backend_drm", "renderer_gl", "use_system_lib", "wayland_frontend", "desktop"]

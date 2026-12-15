@@ -1,0 +1,523 @@
+//! The mouse and the keyboard: what moves the canvas or a window, and what
+//! goes to the apps. Apps are spoken to in canvas coordinates, so a window is
+//! used as it is at any zoom.
+
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
+
+use lemnis_canvas::{camera::MAX_ZOOM, place, Camera, Point, Rect};
+use smithay::{
+    backend::input::{
+        AbsolutePositionEvent, Axis, AxisSource, ButtonState, InputBackend, InputEvent,
+        KeyState, KeyboardKeyEvent, Keycode, PointerAxisEvent, PointerButtonEvent,
+    },
+    desktop::{PopupManager, Window},
+    input::{
+        keyboard::{keysyms as key, FilterResult, ModifiersState},
+        pointer::{AxisFrame, ButtonEvent, MotionEvent},
+    },
+    reexports::{
+        wayland_protocols::xdg::shell::server::xdg_toplevel::{ResizeEdge, State},
+        wayland_server::protocol::wl_surface::WlSurface,
+    },
+    utils::{Logical, Point as Spot, Serial, Size, SERIAL_COUNTER},
+    wayland::{compositor::with_states, shell::xdg::SurfaceCachedState},
+};
+
+use crate::state::{Anchor, Lemnis};
+
+const LEFT: u32 = 0x110;
+const RIGHT: u32 = 0x111;
+const MIDDLE: u32 = 0x112;
+const CLICK: Duration = Duration::from_millis(250);
+const CLICK_PX: f64 = 8.0;
+/// Zoom for one notch of the wheel.
+const NOTCH: f64 = 1.15;
+/// The last moments of a drag tell how fast it was let go.
+const FLING_WINDOW: f64 = 0.08;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Modifier {
+    Alt,
+    Super,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Edges {
+    pub left: bool,
+    pub right: bool,
+    pub top: bool,
+    pub bottom: bool,
+}
+
+impl From<ResizeEdge> for Edges {
+    fn from(edge: ResizeEdge) -> Self {
+        let bits = edge as u32;
+        Self { top: bits & 1 != 0, bottom: bits & 2 != 0, left: bits & 4 != 0, right: bits & 8 != 0 }
+    }
+}
+
+enum Drag {
+    Pan { last: Point, trail: Vec<(Instant, Point)> },
+    Move { window: Window, offset: Point, from: Point, start: Instant, was: Spot<i32, Logical> },
+    Resize { window: Window, edges: Edges, from: Point, rect: Rect },
+}
+
+pub struct Input {
+    pub modifier: Modifier,
+    /// On the screen; apps hear of it on the canvas.
+    pub pointer: Point,
+    drag: Option<(Drag, u32)>,
+    /// The app saw the press that became this drag.
+    from_app: bool,
+    /// Keys Lemnis took; their release is not for the app either.
+    taken: HashSet<Keycode>,
+}
+
+impl Input {
+    /// LEMNIS_MOD: alt (in a window, where the desktop keeps Super) or super.
+    pub fn from_env() -> Self {
+        let modifier = match std::env::var("LEMNIS_MOD").as_deref() {
+            Ok("super") => Modifier::Super,
+            _ => Modifier::Alt,
+        };
+        Self {
+            modifier,
+            pointer: Point::default(),
+            drag: None,
+            from_app: false,
+            taken: HashSet::new(),
+        }
+    }
+
+    pub fn forget(&mut self, gone: &Window) {
+        if let Some((Drag::Move { window, .. } | Drag::Resize { window, .. }, _)) = &self.drag {
+            if window == gone {
+                self.drag = None;
+            }
+        }
+    }
+
+    fn held(&self, mods: &ModifiersState) -> bool {
+        match self.modifier {
+            Modifier::Alt => mods.alt,
+            Modifier::Super => mods.logo,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Action {
+    Terminal,
+    Close,
+    ShowAll,
+    Full,
+    Zoom(f64),
+    Go(f64, f64),
+    Next,
+    Fill,
+}
+
+impl Lemnis {
+    fn serial() -> Serial {
+        SERIAL_COUNTER.next_serial()
+    }
+
+    fn now(&self) -> u32 {
+        self.start.elapsed().as_millis() as u32
+    }
+
+    fn modifier_held(&self) -> bool {
+        self.seat.get_keyboard().is_some_and(|k| self.input.held(&k.modifier_state()))
+    }
+
+    pub fn handle_input<B: InputBackend>(&mut self, event: InputEvent<B>) {
+        match event {
+            InputEvent::Keyboard { event } => self.key::<B>(event),
+            InputEvent::PointerMotionAbsolute { event } => {
+                let area = self.area();
+                let size = Size::from((area.width as i32, area.height as i32));
+                let p = event.position_transformed(size);
+                self.input.pointer = Point { x: p.x, y: p.y };
+                self.pointer_moved();
+            }
+            InputEvent::PointerButton { event } => {
+                self.button(event.button_code(), event.state());
+            }
+            InputEvent::PointerAxis { event } => self.wheel::<B>(event),
+            _ => {}
+        }
+    }
+
+    // ---- keyboard -------------------------------------------------------
+
+    fn key<B: InputBackend>(&mut self, event: B::KeyboardKeyEvent) {
+        let Some(keyboard) = self.seat.get_keyboard() else { return };
+        let (code, pressed) = (event.key_code(), event.state() == KeyState::Pressed);
+        let time = self.now();
+        let action = keyboard.input(self, code, event.state(), Self::serial(), time, |state, mods, k| {
+            if !pressed {
+                return if state.input.taken.remove(&code) {
+                    FilterResult::Intercept(None)
+                } else {
+                    FilterResult::Forward
+                };
+            }
+            if !state.input.held(mods) || mods.ctrl {
+                return FilterResult::Forward;
+            }
+            // By the plain key, whatever the modifiers make of it.
+            let sym = k.raw_latin_sym_or_raw_current_sym().map(|s| s.raw()).unwrap_or_default();
+            let action = match sym {
+                key::KEY_Return => Action::Terminal,
+                key::KEY_q => Action::Close,
+                key::KEY_f => Action::Fill,
+                key::KEY_0 => Action::ShowAll,
+                key::KEY_1 => Action::Full,
+                key::KEY_plus | key::KEY_equal | key::KEY_KP_Add => Action::Zoom(NOTCH * NOTCH),
+                key::KEY_minus | key::KEY_KP_Subtract => Action::Zoom(1.0 / (NOTCH * NOTCH)),
+                key::KEY_Left => Action::Go(-1.0, 0.0),
+                key::KEY_Right => Action::Go(1.0, 0.0),
+                key::KEY_Up => Action::Go(0.0, -1.0),
+                key::KEY_Down => Action::Go(0.0, 1.0),
+                key::KEY_Tab => Action::Next,
+                _ => return FilterResult::Forward,
+            };
+            state.input.taken.insert(code);
+            FilterResult::Intercept(Some(action))
+        });
+        if let Some(Some(action)) = action {
+            self.act(action);
+        }
+    }
+
+    fn act(&mut self, action: Action) {
+        let area = self.area();
+        match action {
+            Action::Terminal => {
+                let terminal = std::env::var("LEMNIS_TERMINAL").unwrap_or_else(|_| "alacritty".into());
+                self.spawn(&[terminal]);
+            }
+            Action::Close => {
+                if let Some(window) = &self.focused {
+                    self.close(window);
+                }
+            }
+            Action::Fill => {
+                if let Some(window) = self.focused.clone() {
+                    let on = self.placed(&window).is_some_and(|p| p.restore.is_none());
+                    self.fill(&window, on, State::Maximized);
+                }
+            }
+            Action::ShowAll => self.show_all(),
+            Action::Full => match self.focused.clone() {
+                Some(window) => self.centre(&window),
+                None => {
+                    let middle = self.view().centre();
+                    self.fly(Camera::at(middle, MAX_ZOOM, area));
+                }
+            },
+            Action::Zoom(factor) => {
+                self.motion.zoom_by(self.camera, factor, area.centre());
+                self.dirty = true;
+            }
+            Action::Go(dx, dy) => {
+                let all: Vec<(Window, Rect)> = self
+                    .windows
+                    .iter()
+                    .filter_map(|p| Some((p.window.clone(), p.rect()?)))
+                    .collect();
+                let here = self.focused.as_ref().and_then(|w| all.iter().find(|(o, _)| o == w));
+                let from = here.map_or_else(|| self.view(), |(_, r)| *r);
+                let rects: Vec<Rect> = all.iter().map(|(_, r)| *r).collect();
+                if let Some(i) = place::toward(from, &rects, (dx, dy)) {
+                    self.go_to(all[i].0.clone());
+                }
+            }
+            Action::Next => {
+                // The one longest unused: again and again, it goes round them all.
+                if let Some(p) = self.windows.iter().find(|p| p.at.is_some()) {
+                    self.go_to(p.window.clone());
+                }
+            }
+        }
+    }
+
+    fn go_to(&mut self, window: Window) {
+        self.focus(Some(window.clone()));
+        if let Some(rect) = self.placed(&window).and_then(|p| p.rect()) {
+            let zoom = self.motion.destination(self.camera).zoom;
+            self.fly(Camera::for_window(rect, self.area(), zoom));
+        }
+    }
+
+    // ---- pointer --------------------------------------------------------
+
+    /// Where the pointer is on the canvas, for the app under it: it moved, or
+    /// the canvas or a window did.
+    pub fn refresh_pointer(&mut self) {
+        let Some(pointer) = self.seat.get_pointer() else { return };
+        let at = self.camera.to_world(self.input.pointer);
+        let under = match self.input.drag {
+            Some(_) => None,
+            None => self.under(at).map(|(_, surface, origin)| (surface, origin)),
+        };
+        let event =
+            MotionEvent { location: (at.x, at.y).into(), serial: Self::serial(), time: self.now() };
+        pointer.motion(self, under.clone(), &event);
+        pointer.frame(self);
+        if under.is_none() && !pointer.is_grabbed() {
+            self.show_cursor(smithay::input::pointer::CursorImageStatus::default_named());
+        }
+    }
+
+    fn pointer_moved(&mut self) {
+        let screen = self.input.pointer;
+        let world = self.camera.to_world(screen);
+        match &mut self.input.drag {
+            Some((Drag::Pan { last, trail }, _)) => {
+                let (dx, dy) = (screen.x - last.x, screen.y - last.y);
+                *last = screen;
+                let now = Instant::now();
+                trail.retain(|(t, _)| (now - *t).as_secs_f64() < FLING_WINDOW);
+                trail.push((now, screen));
+                self.camera = self.camera.panned(-dx, -dy);
+                self.dirty = true;
+            }
+            Some((Drag::Move { window, offset, .. }, _)) => {
+                let at = (
+                    (world.x - offset.x).round() as i32,
+                    (world.y - offset.y).round() as i32,
+                );
+                let window = window.clone();
+                if let Some(p) = self.placed_mut(&window) {
+                    p.at = Some(at.into());
+                }
+                self.dirty = true;
+            }
+            Some((Drag::Resize { window, edges, from, rect }, _)) => {
+                let (dx, dy) = (world.x - from.x, world.y - from.y);
+                let width = rect.width + if edges.left { -dx } else if edges.right { dx } else { 0.0 };
+                let height = rect.height + if edges.top { -dy } else if edges.bottom { dy } else { 0.0 };
+                let window = window.clone();
+                Self::ask_size(&window, width, height, true);
+            }
+            None => {}
+        }
+        self.refresh_pointer();
+    }
+
+    /// Ask an app for a size it can take.
+    fn ask_size(window: &Window, width: f64, height: f64, resizing: bool) {
+        let Some(toplevel) = window.toplevel() else { return };
+        let (min, max) = with_states(toplevel.wl_surface(), |states| {
+            let mut cached = states.cached_state.get::<SurfaceCachedState>();
+            let data = cached.current();
+            (data.min_size, data.max_size)
+        });
+        let limit = |v: f64, min: i32, max: i32| {
+            let min = min.max(1);
+            (v.round() as i32).clamp(min, if max == 0 { i32::MAX } else { max.max(min) })
+        };
+        toplevel.with_pending_state(|s| {
+            s.size = Some((limit(width, min.w, max.w), limit(height, min.h, max.h)).into());
+            if resizing {
+                s.states.set(State::Resizing);
+            }
+        });
+        toplevel.send_pending_configure();
+    }
+
+    fn button(&mut self, button: u32, state: ButtonState) {
+        let Some(pointer) = self.seat.get_pointer() else { return };
+        let pressed = state == ButtonState::Pressed;
+        if !pressed {
+            if let Some((_, with)) = &self.input.drag {
+                if *with == button {
+                    self.end_drag(button);
+                }
+                return;
+            }
+        } else if self.input.drag.is_some() {
+            return;
+        } else {
+            let at = self.camera.to_world(self.input.pointer);
+            let under = self.under(at);
+            // An open menu closes by a press anywhere; that is its own affair.
+            let menu = pointer.is_grabbed();
+            if under.is_some() || menu {
+                self.motion.stop();
+            }
+            match &under {
+                Some((window, ..)) if self.modifier_held() && button == LEFT && !menu => {
+                    self.focus(Some(window.clone()));
+                    self.begin_move(window.clone(), None);
+                    return;
+                }
+                Some((window, ..)) if self.modifier_held() && button == RIGHT && !menu => {
+                    self.focus(Some(window.clone()));
+                    if let Some(r) = self.placed(window).and_then(|p| p.rect()) {
+                        // The corner nearest to the pointer.
+                        let c = r.centre();
+                        let (left, top) = (at.x < c.x, at.y < c.y);
+                        let edges = Edges { left, right: !left, top, bottom: !top };
+                        self.begin_resize(window.clone(), edges, None);
+                    }
+                    return;
+                }
+                Some((window, ..)) if !menu => self.focus(Some(window.clone())),
+                None if !menu && (button == LEFT || button == MIDDLE) => {
+                    self.focus(None);
+                    self.motion.stop();
+                    let last = self.input.pointer;
+                    self.input.from_app = false;
+                    self.input.drag = Some((Drag::Pan { last, trail: vec![] }, button));
+                    self.refresh_pointer();
+                    return;
+                }
+                _ => {}
+            }
+        }
+        let event = ButtonEvent { button, state, serial: Self::serial(), time: self.now() };
+        pointer.button(self, &event);
+        pointer.frame(self);
+        if !pressed {
+            // What the press held back: the window the pointer is over now.
+            self.refresh_pointer();
+        }
+    }
+
+    /// The press an app was given becomes a drag of its window. Where it was
+    /// pressed: an app waits for a few pixels before it asks, and those count.
+    pub fn take_from_app(&mut self, serial: Serial) -> Option<Point> {
+        let pointer = self.seat.get_pointer()?;
+        let pressed = pointer.grab_start_data().map(|d| d.location);
+        pointer.unset_grab(self, serial, self.now());
+        pressed.map(|p| Point { x: p.x, y: p.y })
+    }
+
+    /// `pressed`: where on the canvas an app's title bar was, if it is one.
+    pub fn begin_move(&mut self, window: Window, pressed: Option<Point>) {
+        let Some(was) = self.placed(&window).and_then(|p| p.at) else { return };
+        let from_app = pressed.is_some();
+        let from = pressed.unwrap_or_else(|| self.camera.to_world(self.input.pointer));
+        let offset = Point { x: from.x - was.x as f64, y: from.y - was.y as f64 };
+        let from = self.input.pointer;
+        self.input.from_app = from_app;
+        self.input.drag = Some((Drag::Move { window, offset, from, start: Instant::now(), was }, LEFT));
+        self.pointer_moved();
+    }
+
+    pub fn begin_resize(&mut self, window: Window, edges: Edges, pressed: Option<Point>) {
+        let from_app = pressed.is_some();
+        let from = pressed.unwrap_or_else(|| self.camera.to_world(self.input.pointer));
+        let Some(p) = self.placed_mut(&window) else { return };
+        let Some(rect) = p.rect() else { return };
+        p.anchor = Some(Anchor {
+            right: edges.left.then_some((rect.x + rect.width) as i32),
+            bottom: edges.top.then_some((rect.y + rect.height) as i32),
+            last: false,
+        });
+        p.restore = None;
+        let button = if from_app { LEFT } else { RIGHT };
+        self.input.from_app = from_app;
+        self.input.drag = Some((Drag::Resize { window, edges, from, rect }, button));
+        self.refresh_pointer();
+    }
+
+    fn end_drag(&mut self, button: u32) {
+        let Some((drag, _)) = self.input.drag.take() else { return };
+        match drag {
+            Drag::Pan { trail, last } => {
+                let now = Instant::now();
+                let first = trail.iter().find(|(t, _)| (now - *t).as_secs_f64() < FLING_WINDOW);
+                if let Some((t, p)) = first {
+                    let dt = (now - *t).as_secs_f64().max(0.008);
+                    self.motion.fling((last.x - p.x) / dt, (last.y - p.y) / dt);
+                }
+                if !self.motion.busy() {
+                    self.camera = self.camera.snapped();
+                }
+                self.dirty = true;
+            }
+            Drag::Move { window, from, start, was, .. } => {
+                let p = self.input.pointer;
+                let still = (p.x - from.x).hypot(p.y - from.y) < CLICK_PX;
+                // The modifier and a click: to that window.
+                if !self.input.from_app && still && start.elapsed() < CLICK {
+                    if let Some(p) = self.placed_mut(&window) {
+                        p.at = Some(was);
+                    }
+                    self.centre(&window);
+                }
+            }
+            Drag::Resize { window, .. } => {
+                if let Some(anchor) = self.placed_mut(&window).and_then(|p| p.anchor.as_mut()) {
+                    anchor.last = true;
+                }
+                if let Some(toplevel) = window.toplevel() {
+                    toplevel.with_pending_state(|s| s.states.unset(State::Resizing));
+                    toplevel.send_pending_configure();
+                }
+            }
+        }
+        if self.input.from_app {
+            // The seat still counts the button as down.
+            if let Some(pointer) = self.seat.get_pointer() {
+                let event = ButtonEvent {
+                    button,
+                    state: ButtonState::Released,
+                    serial: Self::serial(),
+                    time: self.now(),
+                };
+                pointer.button(self, &event);
+                pointer.frame(self);
+            }
+        }
+        self.refresh_pointer();
+    }
+
+    fn wheel<B: InputBackend>(&mut self, event: B::PointerAxisEvent) {
+        let Some(pointer) = self.seat.get_pointer() else { return };
+        let notches = |axis| event.amount_v120(axis).map(|v| v / 120.0);
+        let amount = |axis| {
+            event.amount(axis).unwrap_or_else(|| notches(axis).unwrap_or(0.0) * 15.0)
+        };
+        let (dx, dy) = (amount(Axis::Horizontal), amount(Axis::Vertical));
+        let at = self.camera.to_world(self.input.pointer);
+        let held = self.modifier_held();
+        if !pointer.is_grabbed() && (held || self.under(at).is_none()) {
+            // A touchpad moves the canvas; a wheel, or the modifier, zooms it.
+            if event.source() == AxisSource::Finger && !held {
+                self.motion.stop();
+                self.camera = self.camera.panned(dx, dy);
+                self.refresh_pointer();
+            } else {
+                let steps = notches(Axis::Vertical).unwrap_or(dy / 15.0);
+                self.motion.zoom_by(self.camera, NOTCH.powf(-steps), self.input.pointer);
+            }
+            self.dirty = true;
+            return;
+        }
+        let mut frame = AxisFrame::new(self.now()).source(event.source());
+        for (axis, value) in [(Axis::Horizontal, dx), (Axis::Vertical, dy)] {
+            if value != 0.0 {
+                frame = frame.value(axis, value);
+                if let Some(v120) = event.amount_v120(axis) {
+                    frame = frame.v120(axis, v120 as i32);
+                }
+            } else if event.source() == AxisSource::Finger && event.amount(axis) == Some(0.0) {
+                frame = frame.stop(axis);
+            }
+        }
+        pointer.axis(self, frame);
+        pointer.frame(self);
+    }
+
+    /// Whether a window has a menu open.
+    pub fn has_menu(surface: &WlSurface) -> bool {
+        PopupManager::popups_for_surface(surface).next().is_some()
+    }
+}

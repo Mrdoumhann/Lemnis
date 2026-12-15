@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = ["canvas", "shell"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+repository = "https://github.com/Mrdoumhann/Lemnis"
+
+# Line numbers in a crash are enough; all there is to debug takes gigabytes.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+incremental = false
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.release]
+strip = true
+lto = "thin"

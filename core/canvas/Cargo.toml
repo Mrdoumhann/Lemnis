@@ -1,0 +1,10 @@
+[package]
+name = "lemnis-canvas"
+description = "The endless canvas: camera, placement and motion, without a screen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dev-dependencies]
+serde_json = "1"
