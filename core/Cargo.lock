@@ -945,6 +945,7 @@ dependencies = [
  "lemnis-canvas",
  "lemnis-pixels",
  "libc",
+ "png",
  "serde_json",
  "signal-hook",
  "smithay",

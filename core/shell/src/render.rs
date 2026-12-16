@@ -243,6 +243,57 @@ fn plain(id: &Id, area: Rectangle<i32, Physical>, colour: Colour) -> Element {
     .into()
 }
 
+/// From where, and how, windows are drawn.
+struct View<'a> {
+    camera: (f64, f64),
+    zoom: f64,
+    scale: Scale<f64>,
+    theme: &'a lemnis_pixels::Theme,
+    crisp: &'a GlesTexProgram,
+}
+
+impl View<'_> {
+    /// A window and its frame, after what `above` puts there.
+    fn window(
+        &self,
+        renderer: &mut GlesRenderer,
+        p: &Placed,
+        used: bool,
+        elements: &mut Vec<Element>,
+        above: impl FnOnce(&Frame, &mut Vec<Element>),
+    ) -> Option<Frame> {
+        let (at, zoom, scale) = (p.at?, self.zoom, self.scale);
+        let origin = at - p.window.geometry().loc;
+        let corner = Point::<f64, Logical>::from((
+            origin.x as f64 - self.camera.0,
+            origin.y as f64 - self.camera.1,
+        ));
+        let corner: Point<i32, Physical> = corner.to_physical(scale).to_i32_round();
+        let frame = Frame::of(p, at, self.camera, scale.x, zoom);
+        above(&frame, elements);
+        let parts: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+            p.window.render_elements(renderer, corner, scale, 1.0);
+        // Away from the camera's corner, by the zoom.
+        elements.extend(parts.into_iter().map(|e| {
+            Element::Window(RescaleRenderElement::from_element(e, Point::default(), zoom))
+        }));
+        if let Some(bar) = p.bar.as_ref().filter(|_| p.bar_height() > 0) {
+            if let Some((title, x)) = &bar.title {
+                let x = frame.bar.loc.x + (*x as f64 * scale.x * zoom).round() as i32;
+                let (w, h) = title.size;
+                let size = ((w as f64 * zoom).round() as i32, (h as f64 * zoom).round() as i32);
+                let area = Rectangle::new((x, frame.bar.loc.y).into(), size.into());
+                elements.push(title.at(area, self.crisp).into());
+            }
+            elements.push(bar.picture.at(frame.bar, self.crisp).into());
+            for (id, area) in p.lines.iter().zip(frame.lines()) {
+                elements.push(plain(id, area, self.theme.edge(used)));
+            }
+        }
+        Some(frame)
+    }
+}
+
 impl Lemnis {
     /// Draw all in another theme, and keep it for the next time.
     pub fn wear(&mut self, theme: &'static lemnis_pixels::Theme) {
@@ -347,7 +398,10 @@ impl Lemnis {
 
         self.update_bars();
         self.update_ui();
-        let ui = self.ui.elements(&self.scene.crisp);
+        let mut ui: Vec<Crisp> =
+            self.notices.drawn().flat_map(|d| d.elements(&self.scene.crisp)).collect();
+        ui.extend(self.ui.elements(&self.scene.crisp));
+        let (shade, shot) = (self.shade(), self.wanted_shot());
         let (windows, focused, theme) = (&self.windows, &self.focused, self.theme);
         let grid = self.scene.grid.clone();
         let (crisp, marks) = (self.scene.crisp.clone(), self.scene.marks.clone());
@@ -374,44 +428,20 @@ impl Lemnis {
                     renderer, surface, at, scale, 1.0, Kind::Cursor,
                 ));
             }
+            // Of a picture of the screen, the pointer is no part.
+            let pointers = elements.len();
+            elements.extend(shade);
             elements.extend(ui.into_iter().map(Element::Crisp));
             for p in windows.iter().rev() {
-                let Some(at) = p.at else { continue };
-                let origin = at - p.window.geometry().loc;
-                let corner = Point::<f64, Logical>::from((
-                    origin.x as f64 - camera.x,
-                    origin.y as f64 - camera.y,
-                ));
-                let corner: Point<i32, Physical> = corner.to_physical(scale).to_i32_round();
+                let view = View { camera: (camera.x, camera.y), zoom, scale, theme, crisp: &crisp };
                 let used = focused.as_ref() == Some(&p.window);
-                let frame = Frame::of(p, at, (camera.x, camera.y), scale.x, zoom);
-                if used {
+                let Some(frame) = view.window(renderer, p, used, &mut elements, |frame, elements| {
                     let handles = theme.mark == Mark::Handles;
-                    for (id, (area, colour)) in
-                        marks.iter().zip(frame.marks(scale.x, handles).map(|a| (a, theme.focus())))
-                    {
-                        elements.push(plain(id, area, colour));
+                    for (id, area) in marks.iter().zip(frame.marks(scale.x, handles)).filter(|_| used) {
+                        elements.push(plain(id, area, theme.focus()));
                     }
-                }
-                let parts: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
-                    p.window.render_elements(renderer, corner, scale, 1.0);
-                // Away from the camera's corner, by the zoom.
-                elements.extend(parts.into_iter().map(|e| {
-                    Element::Window(RescaleRenderElement::from_element(e, Point::default(), zoom))
-                }));
-                let Some(bar) = p.bar.as_ref().filter(|_| p.bar_height() > 0) else { continue };
-                if let Some((title, x)) = &bar.title {
-                    let x = frame.bar.loc.x + (*x as f64 * scale.x * zoom).round() as i32;
-                    let (w, h) = title.size;
-                    let size = ((w as f64 * zoom).round() as i32, (h as f64 * zoom).round() as i32);
-                    let area = Rectangle::new((x, frame.bar.loc.y).into(), size.into());
-                    elements.push(title.at(area, &crisp).into());
-                }
-                elements.push(bar.picture.at(frame.bar, &crisp).into());
-                for (id, area) in p.lines.iter().zip(frame.lines()) {
-                    elements.push(plain(id, area, theme.edge(used)));
-                }
-                if theme.shadow {
+                }) else { continue };
+                if theme.shadow && p.bar_height() > 0 {
                     let colour = mix(theme.ground, 0x000000, if theme.light { 0.45 } else { 0.75 });
                     for (id, area) in p.lines[3..].iter().zip(frame.shadow(scale.x * zoom)) {
                         elements.push(plain(id, area, colour));
@@ -419,6 +449,22 @@ impl Lemnis {
                 }
             }
             elements.push(grid.into());
+            let alone = shot.as_ref().and_then(|job| job.of.clone());
+            match shot {
+                // By itself and as big as it is, wherever the view is.
+                Some(job) if alone.is_some() => {
+                    let window = windows.iter().find(|p| Some(&p.window) == alone.as_ref());
+                    if let Some((p, r)) = window.and_then(|p| Some((p, p.rect()?))) {
+                        let mut alone = Vec::new();
+                        let view = View { camera: (r.x, r.y), zoom: 1.0, scale, theme, crisp: &crisp };
+                        view.window(renderer, p, true, &mut alone, |_, _| {});
+                        let px = |v: f64| (v * scale.x).round() as i32;
+                        job.sized((px(r.width), px(r.height))).run(renderer, &alone);
+                    }
+                }
+                Some(job) => job.run(renderer, &elements[pointers..]),
+                None => {}
+            }
             elements
         });
         self.send_frames();

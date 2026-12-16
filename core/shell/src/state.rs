@@ -49,8 +49,11 @@ use crate::{
     backend::Backend,
     ending::Ending,
     input::Input,
+    notices::Notices,
     render::Scene,
     settings,
+    shot::Shot,
+    sound::Sound,
     ui::Ui,
 };
 
@@ -150,6 +153,11 @@ pub struct Lemnis {
     pub scene: Scene,
     pub theme: &'static Theme,
     pub ui: Ui,
+    pub notices: Notices,
+    #[cfg(feature = "screen")]
+    pub bus: Option<crate::bus::Bus>,
+    pub sound: Option<Sound>,
+    pub shot: Shot,
     pub dirty: bool,
 
     /// The lowest first.
@@ -216,6 +224,11 @@ impl Lemnis {
             scene,
             theme: settings::theme(),
             ui: Ui::default(),
+            notices: Notices::default(),
+            #[cfg(feature = "screen")]
+            bus: None,
+            sound: None,
+            shot: Shot::default(),
             dirty: true,
             windows: Vec::new(),
             focused: None,

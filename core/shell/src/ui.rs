@@ -5,7 +5,7 @@
 use std::{path::Path, time::{Instant, SystemTime}};
 
 use lemnis_apps::{App, Places};
-use lemnis_pixels::{dock, icon, shelf, sheet, Image, Sheet, UNIT};
+use lemnis_pixels::{dock, icon, notice, shelf, sheet, Image, Sheet, UNIT};
 use serde_json::{json, Value};
 use smithay::{
     backend::renderer::gles::{GlesError, GlesRenderer, GlesTexProgram},
@@ -35,6 +35,8 @@ const MIDDLE: u32 = 0x112;
 pub enum Over {
     Dock(dock::Spot),
     Shelf(shelf::Spot),
+    /// By its id.
+    Notice(u32, notice::Spot),
     /// Anywhere else while the shelf is open.
     Beside,
 }
@@ -126,7 +128,7 @@ pub struct Ui {
     apps: Vec<App>,
     stamp: Vec<Option<SystemTime>>,
     /// How many times the apps were read.
-    scan: usize,
+    pub scan: usize,
     reading: bool,
     found: Option<Sender<Option<(Vec<App>, Vec<Option<SystemTime>>)>>>,
     /// The ids of those kept in the dock.
@@ -148,21 +150,31 @@ impl Ui {
         self.shelf.is_some()
     }
 
+    /// The first there is of those names.
+    pub fn app_named(&self, names: &[String]) -> Option<&App> {
+        let found = names.iter().find_map(|name| lemnis_apps::of_window(&self.apps, name))?;
+        self.apps.get(found)
+    }
+
     /// The topmost first.
     pub fn elements(&self, program: &GlesTexProgram) -> Vec<Crisp> {
         let mut all = Vec::new();
         for drawn in [self.shelf_drawn.as_ref().map(|d| &d.1), self.dock_drawn.as_ref().map(|d| &d.1)] {
-            all.extend(drawn.into_iter().flat_map(|d| d.0.iter()).map(|(p, area)| p.at(*area, program)));
+            all.extend(drawn.into_iter().flat_map(|d| d.elements(program)));
         }
         all
     }
 }
 
 /// A sheet on the card, the words on it first, and where each is on the screen.
-struct Drawn(Vec<(Picture, Rectangle<i32, Physical>)>);
+pub struct Drawn(Vec<(Picture, Rectangle<i32, Physical>)>);
 
 impl Drawn {
-    fn new(
+    pub fn elements<'a>(&'a self, program: &'a GlesTexProgram) -> impl Iterator<Item = Crisp> + 'a {
+        self.0.iter().map(|(p, area)| p.at(*area, program))
+    }
+
+    pub fn new(
         sheet: &Sheet,
         at: (i32, i32),
         scale: f64,
@@ -270,7 +282,7 @@ impl Lemnis {
     // ---- the dock -------------------------------------------------------
 
     /// Not over a window that has the whole screen.
-    fn dock_shown(&self) -> bool {
+    pub fn dock_shown(&self) -> bool {
         let all = self.focused.as_ref().and_then(|w| self.placed(w)).is_some_and(|p| p.fullscreen);
         self.ui.is_open() || !all
     }
@@ -336,6 +348,15 @@ impl Lemnis {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// To its window used last, if it has any.
+    pub fn go_to_app(&mut self, names: &[String]) {
+        let Some(id) = self.ui.app_named(names).map(|a| a.entry.id.clone()) else { return };
+        let window = self.items().iter().find(|i| i.id == id).and_then(|i| i.windows.last().cloned());
+        if let Some(window) = window {
+            self.go_to(window);
         }
     }
 
@@ -465,6 +486,9 @@ impl Lemnis {
     pub fn ui_over(&self) -> Option<Over> {
         let p = self.input.pointer;
         let (x, y) = (p.x / UNIT as f64, p.y / UNIT as f64);
+        if let Some(over) = self.notice_at(x, y) {
+            return Some(over);
+        }
         if self.ui.is_open() {
             if let Some(spot) = self.shelf_place().at(x, y) {
                 return Some(Over::Shelf(spot));
@@ -529,6 +553,7 @@ impl Lemnis {
                     }
                 }
             }
+            Over::Notice(id, spot) => self.press_notice(id, spot, button == LEFT),
             Over::Shelf(shelf::Spot::Up) if button == LEFT => self.scroll(-1.0),
             Over::Shelf(shelf::Spot::Down) if button == LEFT => self.scroll(1.0),
             _ => {}
@@ -547,7 +572,7 @@ impl Lemnis {
 
     /// Draw anew what should look otherwise.
     pub fn update_ui(&mut self) {
-        if let Err(e) = self.update_dock().and_then(|_| self.update_shelf()) {
+        if let Err(e) = self.update_dock().and_then(|_| self.update_shelf()).and_then(|_| self.update_notices()) {
             tracing::warn!("the dock is not drawn: {e}");
         }
     }

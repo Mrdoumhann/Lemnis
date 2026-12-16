@@ -8,6 +8,8 @@ url=https://github.com/Mrdoumhann/Lemnis
 license=(GPL-3.0-only)
 depends=(libinput mesa seatd libxkbcommon wayland systemd dbus
          xdg-desktop-portal xdg-desktop-portal-gtk alacritty)
+optdepends=('wireplumber: the keys for the sound'
+            'xdg-utils: a press on the picture that was taken')
 options=(!debug !strip)
 
 build() {

@@ -20,6 +20,7 @@ use smithay::{
         pointer::{AxisFrame, ButtonEvent, CursorIcon, CursorImageStatus, MotionEvent},
     },
     reexports::{
+        calloop::{timer::{TimeoutAction, Timer}, RegistrationToken},
         wayland_protocols::xdg::shell::server::xdg_toplevel::{ResizeEdge, State},
         wayland_server::protocol::wl_surface::WlSurface,
     },
@@ -28,10 +29,12 @@ use smithay::{
 };
 
 use crate::{
-    ui::Typed,
     bar::Part,
     ending::Why,
+    shot::Of,
+    sound::Ask,
     state::{Anchor, Hit, Lemnis},
+    ui::Typed,
 };
 
 const LEFT: u32 = 0x110;
@@ -93,6 +96,8 @@ pub struct Input {
     taken: HashSet<Keycode>,
     /// The window key is down, and nothing else was since.
     tap: Option<Instant>,
+    /// The key that turns the sound up or down for as long as it is held.
+    held: Option<(Keycode, RegistrationToken)>,
 }
 
 impl Input {
@@ -115,6 +120,7 @@ impl Input {
             last_press: None,
             taken: HashSet::new(),
             tap: None,
+            held: None,
         }
     }
 
@@ -151,6 +157,10 @@ enum Action {
     /// All apps, or away with them.
     Shelf,
     Typed(Typed),
+    Sound(Ask),
+    Picture(Of),
+    /// No picture after all.
+    Unpick,
     /// To another of the computer's terminals.
     #[cfg(feature = "screen")]
     Switch(i32),
@@ -243,6 +253,28 @@ impl Lemnis {
                     return FilterResult::Intercept(Some(way));
                 }
             }
+            // Keys for the computer, not for an app; they mean the same always.
+            let everywhere = match sym.raw() {
+                key::KEY_XF86AudioRaiseVolume => Some(Action::Sound(Ask::Up)),
+                key::KEY_XF86AudioLowerVolume => Some(Action::Sound(Ask::Down)),
+                key::KEY_XF86AudioMute => Some(Action::Sound(Ask::Mute)),
+                key::KEY_XF86AudioMicMute => Some(Action::Sound(Ask::Microphone)),
+                key::KEY_Print | key::KEY_Sys_Req => Some(Action::Picture(match mods {
+                    m if m.shift => Of::Part,
+                    m if m.alt => Of::Window,
+                    _ => Of::Screen,
+                })),
+                _ => None,
+            };
+            if everywhere.is_some() {
+                state.input.taken.insert(code);
+                return FilterResult::Intercept(everywhere);
+            }
+            if state.picking() && !sym.is_modifier_key() {
+                state.input.taken.insert(code);
+                let stop = sym.raw() == key::KEY_Escape;
+                return FilterResult::Intercept(stop.then_some(Action::Unpick));
+            }
             let shelf = state.ui.is_open();
             // Those that only change others are for all to know of.
             if sym.is_modifier_key() {
@@ -284,11 +316,33 @@ impl Lemnis {
             state.input.taken.insert(code);
             FilterResult::Intercept(Some(action))
         });
+        if pressed || self.input.held.as_ref().is_some_and(|(held, _)| *held == code) {
+            self.stop_repeat();
+        }
         if let Some(Some(action)) = action {
+            if let Action::Sound(ask @ (Ask::Up | Ask::Down)) = action {
+                self.repeat(code, ask);
+            }
             self.act(action);
         }
         if !pressed && self.input.tap.take().is_some_and(|t| t.elapsed() < TAP) {
             self.act(Action::Shelf);
+        }
+    }
+
+    /// Again and again, until the key is let go.
+    fn repeat(&mut self, code: Keycode, ask: Ask) {
+        let timer = Timer::from_duration(Duration::from_millis(350));
+        let set = self.handle.insert_source(timer, move |_, _, state| {
+            state.act(Action::Sound(ask));
+            TimeoutAction::ToDuration(Duration::from_millis(80))
+        });
+        self.input.held = set.ok().map(|token| (code, token));
+    }
+
+    pub fn stop_repeat(&mut self) {
+        if let Some((_, token)) = self.input.held.take() {
+            self.handle.remove(token);
         }
     }
 
@@ -315,6 +369,13 @@ impl Lemnis {
                     self.toggle_fill(&window);
                 }
             }
+            Action::Sound(ask) => {
+                if let Some(sound) = &self.sound {
+                    let _ = sound.send(ask);
+                }
+            }
+            Action::Picture(of) => self.take(of),
+            Action::Unpick => self.stop_picking(),
             Action::Shelf => self.toggle_shelf(),
             Action::Typed(typed) => self.type_in_shelf(typed),
             Action::Theme => self.wear(self.theme.next()),
@@ -366,6 +427,11 @@ impl Lemnis {
     /// the canvas or a window did.
     pub fn refresh_pointer(&mut self) {
         let Some(pointer) = self.seat.get_pointer() else { return };
+        // Apps know nothing of it while a part of the screen is chosen.
+        if self.picking() {
+            self.show_cursor(CursorImageStatus::Named(CursorIcon::Crosshair));
+            return;
+        }
         let at = self.camera.to_world(self.input.pointer);
         let over = if self.input.drag.is_some() || pointer.is_grabbed() { None } else { self.ui_over() };
         if self.ui.hover != over {
@@ -433,7 +499,7 @@ impl Lemnis {
         }
         self.refresh_pointer();
         self.choose_under_pointer();
-        self.dirty |= self.draws_pointer();
+        self.dirty |= self.draws_pointer() || self.picking();
     }
 
     /// Ask an app for a size it can take.
@@ -461,6 +527,15 @@ impl Lemnis {
         let Some(pointer) = self.seat.get_pointer() else { return };
         let pressed = state == ButtonState::Pressed;
         self.input.tap = None;
+        // Not the end of a press that was there before.
+        if self.picking() && (pressed || button != LEFT || self.picks_from()) {
+            match button {
+                LEFT => self.pick(pressed),
+                _ if !pressed => self.stop_picking(),
+                _ => {}
+            }
+            return;
+        }
         if !pressed {
             if self.ui_release(button) {
                 return;
@@ -679,6 +754,9 @@ impl Lemnis {
         let at = self.camera.to_world(self.input.pointer);
         let held = self.modifier_held();
         self.input.tap = None;
+        if self.picking() {
+            return;
+        }
         if !pointer.is_grabbed() && self.ui_over().is_some() {
             let steps = match event.source() {
                 AxisSource::Finger => dy / 60.0,

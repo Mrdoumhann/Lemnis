@@ -85,6 +85,8 @@ def use():
     check('services know where it is', 'WAYLAND_DISPLAY=wayland-' in env and 'XDG_CURRENT_DESKTOP=Lemnis' in env)
     scheme = user('busctl --user call org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop '
                   'org.freedesktop.portal.Settings ReadOne ss org.freedesktop.appearance color-scheme 2>&1')
+    owner = user('busctl --user status org.freedesktop.Notifications')
+    check('what apps say comes to it', 'Comm=lemnis' in owner, owner[:200])
     check('the portals answer', scheme.startswith('v '), scheme.strip())
     check('passwords can be kept', 'org.freedesktop.secrets' in user('busctl --user list'))
 

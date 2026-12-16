@@ -77,7 +77,7 @@ pub fn start(
         WinitEvent::Input(event) => state.handle_input(event),
         WinitEvent::Redraw => state.draw(),
         WinitEvent::CloseRequested => state.end(Why::Told),
-        WinitEvent::Focus(_) => {}
+        WinitEvent::Focus(_) => state.stop_repeat(),
     })?;
     Ok(state)
 }

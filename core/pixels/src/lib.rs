@@ -5,6 +5,7 @@ pub mod bar;
 pub mod dock;
 pub mod font;
 pub mod icon;
+pub mod notice;
 pub mod shelf;
 pub mod sheet;
 pub mod symbol;

@@ -29,6 +29,8 @@ The window key is Alt in a window and Super on the screen itself
 | Alt + arrows, Alt + Tab | the next window that way, the one longest unused |
 | Alt + F, Alt + Q | fill the screen and back, close |
 | Alt + T | the next theme |
+| the keys for the sound | louder, quieter, silent, and the microphone off and on |
+| Print | a picture of the screen; with Alt, of the window in use; with Shift, of what you draw around or the window you click |
 | Alt alone, or Alt + A | the shelf of all apps: type to search, Enter opens, Esc goes back |
 | Ctrl + Alt + F1 to F12 | another terminal or session (on the screen itself) |
 | Ctrl + Alt + Backspace | end Lemnis (on the screen itself) |
@@ -37,6 +39,16 @@ The window key is Alt in a window and Super on the screen itself
 A click opens an app or goes to its window, again to its next one; the middle
 button opens another. The right button keeps an app in the dock or takes it out,
 there and on the shelf. A window with the whole screen covers the dock.
+
+## What apps say
+Notifications come up at the top right, the newest above. A press on one goes to
+its app, the right button or × puts it away; while the pointer is on it, it
+stays. Over a window with the whole screen only urgent ones are shown, and the
+others wait. This is on the screen itself only: in a window, the desktop around
+has them.
+
+Pictures of the screen go to the folder for pictures, under Screenshots, and to
+the clipboard. The sound is PipeWire's, through `wpctl`.
 
 ## Settings
 `~/.config/lemnis/settings`, read at the start, lines of `name = value`. So far
@@ -81,5 +93,6 @@ card has one monitor and no 3D, so real drivers are not tried there.
   answered in JSON.
 
 ## Not there yet
-Several monitors, X11 apps, sound and network in the dock, notifications, a lock screen, screen sharing, touch, input
+Several monitors, X11 apps, sound and network in the dock, the keys for the
+brightness, a lock screen, screen sharing, touch, input
 methods, tabs pulled out of browsers, HDR.

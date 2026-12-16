@@ -47,7 +47,7 @@ use smithay::{
             primary_selection::{
                 set_primary_focus, PrimarySelectionHandler, PrimarySelectionState,
             },
-            SelectionHandler,
+            SelectionHandler, SelectionTarget,
         },
         shell::xdg::{
             decoration::XdgDecorationHandler, PopupSurface, PositionerState, ToplevelSurface,
@@ -371,7 +371,19 @@ impl SeatHandler for Lemnis {
 impl TabletSeatHandler for Lemnis {}
 
 impl SelectionHandler for Lemnis {
-    type SelectionUserData = ();
+    /// A picture of the screen, the only thing Lemnis itself copies.
+    type SelectionUserData = std::sync::Arc<Vec<u8>>;
+
+    fn send_selection(
+        &mut self,
+        _: SelectionTarget,
+        _: String,
+        to: std::os::fd::OwnedFd,
+        _: Seat<Self>,
+        png: &Self::SelectionUserData,
+    ) {
+        crate::shot::hand(png, to);
+    }
 }
 
 impl DataDeviceHandler for Lemnis {

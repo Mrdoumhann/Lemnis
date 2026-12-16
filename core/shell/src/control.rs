@@ -104,5 +104,6 @@ fn describe(state: &mut Lemnis) -> Value {
         "screen": {"width": a.width, "height": a.height}, "windows": windows,
         "pointer": {"x": p.x, "y": p.y}, "theme": state.theme.name,
         "dock": state.describe_dock(), "shelf": state.describe_shelf(),
+        "notices": state.describe_notices(), "level": state.describe_level(), "picking": state.picking(),
     })
 }

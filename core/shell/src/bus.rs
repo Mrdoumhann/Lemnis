@@ -1,0 +1,406 @@
+//! The session bus, where apps say what they want the user to know:
+//! org.freedesktop.Notifications. Spoken with the client in libsystemd, which
+//! is loaded for the seat anyway, on the desktop's own loop.
+
+use std::{
+    ffi::{c_char, c_int, c_void, CStr, CString},
+    os::fd::{BorrowedFd, OwnedFd},
+    ptr,
+    time::Duration,
+};
+
+use smithay::reexports::calloop::{generic::Generic, Interest, Mode, PostAction};
+
+use crate::{notices::{Gone, Notice, Stay}, state::Lemnis};
+
+const NAME: &CStr = c"org.freedesktop.Notifications";
+const PATH: &CStr = c"/org/freedesktop/Notifications";
+/// So long is waited for the bus itself when Lemnis starts.
+const PATIENCE: Duration = Duration::from_secs(2);
+/// Nobody reads more on a card.
+const LONGEST: usize = 600;
+
+const INTROSPECT: &str = r#"<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node><interface name="org.freedesktop.Notifications">
+<method name="Notify"><arg type="s" direction="in"/><arg type="u" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="as" direction="in"/><arg type="a{sv}" direction="in"/><arg type="i" direction="in"/><arg type="u" direction="out"/></method>
+<method name="CloseNotification"><arg type="u" direction="in"/></method>
+<method name="GetCapabilities"><arg type="as" direction="out"/></method>
+<method name="GetServerInformation"><arg type="s" direction="out"/><arg type="s" direction="out"/><arg type="s" direction="out"/><arg type="s" direction="out"/></method>
+<signal name="NotificationClosed"><arg type="u"/><arg type="u"/></signal>
+<signal name="ActionInvoked"><arg type="u"/><arg type="s"/></signal>
+</interface></node>"#;
+
+#[repr(C)]
+struct SdBus {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
+struct SdMessage {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
+struct SdError {
+    name: *const c_char,
+    message: *const c_char,
+    need_free: c_int,
+}
+
+#[link(name = "systemd")]
+unsafe extern "C" {
+    fn sd_bus_open_user(bus: *mut *mut SdBus) -> c_int;
+    fn sd_bus_flush_close_unref(bus: *mut SdBus) -> *mut SdBus;
+    fn sd_bus_set_method_call_timeout(bus: *mut SdBus, usec: u64) -> c_int;
+    fn sd_bus_request_name(bus: *mut SdBus, name: *const c_char, flags: u64) -> c_int;
+    fn sd_bus_get_fd(bus: *mut SdBus) -> c_int;
+    fn sd_bus_process(bus: *mut SdBus, message: *mut *mut SdMessage) -> c_int;
+    fn sd_bus_send(bus: *mut SdBus, message: *mut SdMessage, cookie: *mut u64) -> c_int;
+    fn sd_bus_flush(bus: *mut SdBus) -> c_int;
+    fn sd_bus_reply_method_error(call: *mut SdMessage, error: *const SdError) -> c_int;
+
+    fn sd_bus_message_unref(m: *mut SdMessage) -> *mut SdMessage;
+    fn sd_bus_message_is_method_call(m: *mut SdMessage, interface: *const c_char, member: *const c_char) -> c_int;
+    fn sd_bus_message_get_interface(m: *mut SdMessage) -> *const c_char;
+    fn sd_bus_message_get_member(m: *mut SdMessage) -> *const c_char;
+    fn sd_bus_message_new_method_return(call: *mut SdMessage, reply: *mut *mut SdMessage) -> c_int;
+    fn sd_bus_message_new_signal(bus: *mut SdBus, m: *mut *mut SdMessage, path: *const c_char, interface: *const c_char, member: *const c_char) -> c_int;
+    fn sd_bus_message_append_basic(m: *mut SdMessage, kind: c_char, value: *const c_void) -> c_int;
+    fn sd_bus_message_open_container(m: *mut SdMessage, kind: c_char, contents: *const c_char) -> c_int;
+    fn sd_bus_message_close_container(m: *mut SdMessage) -> c_int;
+    fn sd_bus_message_read_basic(m: *mut SdMessage, kind: c_char, value: *mut c_void) -> c_int;
+    fn sd_bus_message_peek_type(m: *mut SdMessage, kind: *mut c_char, contents: *mut *const c_char) -> c_int;
+    fn sd_bus_message_enter_container(m: *mut SdMessage, kind: c_char, contents: *const c_char) -> c_int;
+    fn sd_bus_message_exit_container(m: *mut SdMessage) -> c_int;
+    fn sd_bus_message_skip(m: *mut SdMessage, types: *const c_char) -> c_int;
+}
+
+/// What went wrong, as the system numbers it.
+#[derive(Debug)]
+struct Wrong(c_int);
+
+impl std::fmt::Display for Wrong {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        std::io::Error::from_raw_os_error(-self.0).fmt(f)
+    }
+}
+
+fn right(code: c_int) -> Result<c_int, Wrong> {
+    if code < 0 { Err(Wrong(code)) } else { Ok(code) }
+}
+
+/// A message, for as long as it is looked at.
+struct Message(*mut SdMessage);
+
+impl Drop for Message {
+    fn drop(&mut self) {
+        // Safety: it was given to us to keep, and nothing read from it is left.
+        unsafe { sd_bus_message_unref(self.0) };
+    }
+}
+
+// Safety, for all of these: the message is whole while `self` is, the library
+// checks each type against what is really in it, and the types asked for have
+// the size of what they are put in. Texts are copied before anything else.
+impl Message {
+    fn text(&self) -> Result<String, Wrong> {
+        let mut text: *const c_char = ptr::null();
+        unsafe {
+            right(sd_bus_message_read_basic(self.0, b's' as c_char, (&raw mut text).cast()))?;
+            Ok(if text.is_null() { String::new() } else { CStr::from_ptr(text).to_string_lossy().into() })
+        }
+    }
+
+    fn unsigned(&self) -> Result<u32, Wrong> {
+        let mut value = 0u32;
+        unsafe { right(sd_bus_message_read_basic(self.0, b'u' as c_char, (&raw mut value).cast()))? };
+        Ok(value)
+    }
+
+    fn signed(&self) -> Result<i32, Wrong> {
+        let mut value = 0i32;
+        unsafe { right(sd_bus_message_read_basic(self.0, b'i' as c_char, (&raw mut value).cast()))? };
+        Ok(value)
+    }
+
+    fn byte(&self) -> Result<u8, Wrong> {
+        let mut value = 0u8;
+        unsafe { right(sd_bus_message_read_basic(self.0, b'y' as c_char, (&raw mut value).cast()))? };
+        Ok(value)
+    }
+
+    /// Whether there was another one to go into.
+    fn enter(&self, kind: u8, contents: &CStr) -> Result<bool, Wrong> {
+        unsafe { Ok(right(sd_bus_message_enter_container(self.0, kind as c_char, contents.as_ptr()))? > 0) }
+    }
+
+    fn exit(&self) -> Result<(), Wrong> {
+        unsafe { right(sd_bus_message_exit_container(self.0)).map(|_| ()) }
+    }
+
+    fn skip(&self, types: &CStr) -> Result<(), Wrong> {
+        unsafe { right(sd_bus_message_skip(self.0, types.as_ptr())).map(|_| ()) }
+    }
+
+    /// The type in the variant that is next.
+    fn inside(&self) -> Result<u8, Wrong> {
+        let (mut kind, mut contents): (c_char, *const c_char) = (0, ptr::null());
+        unsafe {
+            right(sd_bus_message_peek_type(self.0, &mut kind, &mut contents))?;
+            let one = !contents.is_null() && CStr::from_ptr(contents).count_bytes() == 1;
+            Ok(if one { *contents as u8 } else { 0 })
+        }
+    }
+
+    fn is(&self, interface: &CStr, member: &CStr) -> bool {
+        unsafe { sd_bus_message_is_method_call(self.0, interface.as_ptr(), member.as_ptr()) > 0 }
+    }
+
+    fn name(&self) -> String {
+        unsafe {
+            [sd_bus_message_get_interface(self.0), sd_bus_message_get_member(self.0)]
+                .map(|n| if n.is_null() { "?".into() } else { CStr::from_ptr(n).to_string_lossy() })
+                .join(".")
+        }
+    }
+
+    fn add_text(&self, text: &str) -> Result<(), Wrong> {
+        let text = CString::new(text.replace('\0', "")).unwrap_or_default();
+        unsafe { right(sd_bus_message_append_basic(self.0, b's' as c_char, text.as_ptr().cast())).map(|_| ()) }
+    }
+
+    fn add_unsigned(&self, value: u32) -> Result<(), Wrong> {
+        unsafe { right(sd_bus_message_append_basic(self.0, b'u' as c_char, (&raw const value).cast())).map(|_| ()) }
+    }
+
+    fn add_texts(&self, all: &[&str]) -> Result<(), Wrong> {
+        unsafe { right(sd_bus_message_open_container(self.0, b'a' as c_char, c"s".as_ptr()))? };
+        for text in all {
+            self.add_text(text)?;
+        }
+        unsafe { right(sd_bus_message_close_container(self.0)).map(|_| ()) }
+    }
+}
+
+/// The connection; closed with the last thing that holds it.
+pub struct Bus(*mut SdBus);
+
+impl Drop for Bus {
+    fn drop(&mut self) {
+        // Safety: it is ours alone, and not used again.
+        unsafe { sd_bus_flush_close_unref(self.0) };
+    }
+}
+
+// Safety, as above: the connection is whole while `self` is, and all of it is
+// used from one thread.
+impl Bus {
+    fn open() -> Result<Self, Wrong> {
+        let mut bus = ptr::null_mut();
+        unsafe {
+            right(sd_bus_open_user(&mut bus))?;
+            let bus = Self(bus);
+            right(sd_bus_set_method_call_timeout(bus.0, PATIENCE.as_micros() as u64))?;
+            // Never out of the hands of another.
+            right(sd_bus_request_name(bus.0, NAME.as_ptr(), 0))?;
+            Ok(bus)
+        }
+    }
+
+    /// The next one to be answered. None: that was all for now.
+    fn next(&self) -> Result<Option<Message>, Wrong> {
+        loop {
+            let mut message = ptr::null_mut();
+            let more = unsafe { right(sd_bus_process(self.0, &mut message))? };
+            if !message.is_null() {
+                return Ok(Some(Message(message)));
+            }
+            if more == 0 {
+                return Ok(None);
+            }
+        }
+    }
+
+    fn signal(&self, member: &CStr, fill: impl FnOnce(&Message) -> Result<(), Wrong>) {
+        let mut m = ptr::null_mut();
+        let sent = unsafe {
+            right(sd_bus_message_new_signal(self.0, &mut m, PATH.as_ptr(), NAME.as_ptr(), member.as_ptr()))
+                .map(|_| Message(m))
+                .and_then(|m| fill(&m).and_then(|_| right(sd_bus_send(self.0, m.0, ptr::null_mut()))))
+                .and_then(|_| right(sd_bus_flush(self.0)))
+        };
+        if let Err(e) = sent {
+            tracing::debug!("an app was not told: {e}");
+        }
+    }
+
+    pub fn closed(&self, id: u32, why: u32) {
+        self.signal(c"NotificationClosed", |m| m.add_unsigned(id).and_then(|_| m.add_unsigned(why)));
+    }
+
+    pub fn chosen(&self, id: u32, key: &str) {
+        self.signal(c"ActionInvoked", |m| m.add_unsigned(id).and_then(|_| m.add_text(key)));
+    }
+
+    fn answer(&self, call: &Message, fill: impl FnOnce(&Message) -> Result<(), Wrong>) -> Result<(), Wrong> {
+        let mut m = ptr::null_mut();
+        unsafe {
+            right(sd_bus_message_new_method_return(call.0, &mut m))?;
+            let m = Message(m);
+            fill(&m)?;
+            right(sd_bus_send(self.0, m.0, ptr::null_mut())).map(|_| ())
+        }
+    }
+
+    fn refuse(&self, call: &Message, name: &CStr, message: &CStr) {
+        let error = SdError { name: name.as_ptr(), message: message.as_ptr(), need_free: 0 };
+        // One that is no call, or wants no answer, gets none.
+        unsafe { sd_bus_reply_method_error(call.0, &error) };
+    }
+}
+
+pub fn listen(state: &mut Lemnis) -> Result<(), Box<dyn std::error::Error>> {
+    let bus = match Bus::open() {
+        Ok(bus) => bus,
+        Err(e) => {
+            tracing::warn!("apps cannot notify: {e}");
+            return Ok(());
+        }
+    };
+    // Safety: the bus is open, and the copy is our own to close.
+    let fd: OwnedFd = unsafe {
+        let fd = right(sd_bus_get_fd(bus.0)).map_err(|e| e.to_string())?;
+        BorrowedFd::borrow_raw(fd).try_clone_to_owned()?
+    };
+    state.bus = Some(bus);
+    // What came while the name was asked for is not on the socket any more.
+    state.hear();
+    state.handle.insert_source(Generic::new(fd, Interest::READ, Mode::Level), |_, _, state| {
+        state.hear();
+        Ok(if state.bus.is_some() { PostAction::Continue } else { PostAction::Remove })
+    })?;
+    Ok(())
+}
+
+impl Lemnis {
+    fn hear(&mut self) {
+        while let Some(bus) = &self.bus {
+            match bus.next() {
+                Ok(Some(call)) => self.hear_one(&call),
+                Ok(None) => {
+                    // Safety: as for the rest of the bus.
+                    unsafe { sd_bus_flush(bus.0) };
+                    break;
+                }
+                Err(e) => {
+                    tracing::warn!("the session bus is gone: {e}");
+                    self.bus = None;
+                }
+            }
+        }
+    }
+
+    fn hear_one(&mut self, call: &Message) {
+        let answered = if call.is(NAME, c"Notify") {
+            read(call).map(|notice| self.notify(notice)).and_then(|id| self.reply(call, |m| m.add_unsigned(id)))
+        } else if call.is(NAME, c"CloseNotification") {
+            call.unsigned().and_then(|id| {
+                self.dismiss(id, Gone::Closed);
+                self.reply(call, |_| Ok(()))
+            })
+        } else if call.is(NAME, c"GetCapabilities") {
+            self.reply(call, |m| m.add_texts(&["body", "actions"]))
+        } else if call.is(NAME, c"GetServerInformation") {
+            self.reply(call, |m| {
+                ["Lemnis", "Lemnis", env!("CARGO_PKG_VERSION"), "1.2"].iter().try_for_each(|t| m.add_text(t))
+            })
+        } else if call.is(c"org.freedesktop.DBus.Introspectable", c"Introspect") {
+            self.reply(call, |m| m.add_text(INTROSPECT))
+        } else {
+            tracing::debug!("not for us: {}", call.name());
+            if let Some(bus) = &self.bus {
+                bus.refuse(call, c"org.freedesktop.DBus.Error.UnknownMethod", c"There is no such method");
+            }
+            Ok(())
+        };
+        if let (Err(e), Some(bus)) = (answered, &self.bus) {
+            tracing::debug!("{} was not understood: {e}", call.name());
+            bus.refuse(call, c"org.freedesktop.DBus.Error.InvalidArgs", c"Not understood");
+        }
+    }
+
+    fn reply(&self, call: &Message, fill: impl FnOnce(&Message) -> Result<(), Wrong>) -> Result<(), Wrong> {
+        self.bus.as_ref().map_or(Ok(()), |bus| bus.answer(call, fill))
+    }
+}
+
+/// Only so much of it, and nothing that is not a letter but for new lines.
+fn tidy(text: &str, lines: bool) -> String {
+    let keep = |c: char| if c.is_control() && !(lines && c == '\n') { ' ' } else { c };
+    text.chars().take(LONGEST).map(keep).collect::<String>().trim().into()
+}
+
+/// Notify(app, replaces, icon, title, body, actions, hints, time)
+fn read(m: &Message) -> Result<Notice, Wrong> {
+    let (app, id) = (m.text()?, m.unsigned()?);
+    let icon = m.text()?;
+    let (title, body) = (m.text()?, m.text()?);
+
+    let mut words = Vec::new();
+    m.enter(b'a', c"s")?;
+    loop {
+        let mut text: *const c_char = ptr::null();
+        // Safety: as for `Message::text`.
+        let there = unsafe { right(sd_bus_message_read_basic(m.0, b's' as c_char, (&raw mut text).cast()))? };
+        if there == 0 {
+            break;
+        }
+        // Safety: there was one, so it is a text.
+        words.push(unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned());
+    }
+    m.exit()?;
+
+    let (mut urgency, mut desktop) = (1, String::new());
+    m.enter(b'a', c"{sv}")?;
+    while m.enter(b'e', c"sv")? {
+        match (m.text()?.as_str(), m.inside()?) {
+            ("urgency", b'y') => {
+                m.enter(b'v', c"y")?;
+                urgency = m.byte()?;
+                m.exit()?;
+            }
+            ("desktop-entry", b's') => {
+                m.enter(b'v', c"s")?;
+                desktop = m.text()?;
+                m.exit()?;
+            }
+            _ => m.skip(c"v")?,
+        }
+        m.exit()?;
+    }
+    m.exit()?;
+    let time = m.signed()?;
+
+    let mut buttons: Vec<(String, String)> =
+        words.chunks_exact(2).map(|w| (w[0].clone(), tidy(&w[1], false))).collect();
+    let main = buttons.iter().any(|(key, _)| key == "default");
+    buttons.retain(|(key, words)| key != "default" && !words.is_empty());
+    buttons.truncate(lemnis_pixels::notice::BUTTONS);
+    let (app, title) = (tidy(&app, false), tidy(&title, false));
+    Ok(Notice {
+        id,
+        names: [desktop.trim_end_matches(".desktop").into(), app.clone(), icon].into(),
+        app: if app.is_empty() { "Notice".into() } else { app },
+        title,
+        body: tidy(&body, true),
+        buttons,
+        main,
+        urgent: urgency == 2,
+        stay: match time {
+            0 => Stay::Always,
+            t if t > 0 => Stay::For(Duration::from_millis(t as u64)),
+            _ => Stay::Usual,
+        },
+        file: None,
+    })
+}

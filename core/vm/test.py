@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Lemnis on the screen itself, used in a virtual computer: core/vm/build.sh,
-then core/vm/test.py [use bars looks apps told crash]. Pictures of it go to
+then core/vm/test.py [use bars looks apps keys told crash]. Pictures of it go to
 core/target/vm."""
-import signal, sys, time
+from PIL import Image
+import base64, io, itertools, re, signal, sys, time
 from computer import Computer, OUT
 
 failed = 0
 # Of the 900 of the screen, what the first theme's dock leaves.
 ROOM = 900 - 114
+BUS = 'export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus; '
 
 
 def check(what, ok, more=''):
@@ -457,6 +459,250 @@ def apps():
     print(next((l for l in log.splitlines() if 'apps are read' in l), ''))
 
 
+def tell(*arguments, **more):
+    """An app's notice; the number it is given."""
+    name, title, body, actions, hints, time_, old = (
+        more.get(k, d) for k, d in (('app', 'Messages'), ('title', 'Hello'), ('body', ''), ('actions', '[]'),
+                                    ('hints', '{}'), ('time', -1), ('old', 0)))
+    q = lambda t: "'" + t + "'"
+    out = pc.run(BUS + 'gdbus call --session --dest org.freedesktop.Notifications --object-path '
+                 '/org/freedesktop/Notifications --method org.freedesktop.Notifications.Notify '
+                 f'"{q(name)}" {old} "{q("")}" "{q(title)}" "{q(body)}" "{actions}" "{hints}" -- {time_}')
+    found = re.search(r'uint32 (\d+)', out)
+    return int(found[1]) if found else out
+
+
+def keys():
+    """The sound, pictures of the screen, and what apps have to say."""
+    until(pc.state, 30)
+    until(lambda: pc.state()['dock']['apps'], 10)
+
+    # ---- the sound: a wpctl that only remembers ----
+    fake = ("#!/bin/bash\necho \"$*\" >> /tmp/wpctl\nv=$(cat /tmp/volume 2>/dev/null || echo 40)\n"
+            "m=$(cat /tmp/muted 2>/dev/null || echo 0)\ncase \"$1 ${!#}\" in\n"
+            "'set-volume 5%+') v=$((v+5));; 'set-volume 5%-') v=$((v-5));;\n"
+            "'set-mute 0') m=0;; 'set-mute toggle') m=$((1-m));;\nesac\n"
+            "echo $v > /tmp/volume; echo $m > /tmp/muted\n"
+            "[ $1 = get-volume ] && { printf 'Volume: %d.%02d' $((v/100)) $((v%100)); [ $m = 1 ] && printf ' [MUTED]'; echo; }\ntrue\n")
+    pc.run('root:echo ' + base64.b64encode(fake.encode()).decode() + ' | base64 -d > /usr/local/bin/wpctl; chmod 755 /usr/local/bin/wpctl')
+    level = lambda: pc.state()['level']
+    pc.keys('volumeup')
+    l = until(level, 3)
+    check('the key turns the sound up', bool(l) and near(l['value'], 0.45, 0.001) and not l['off'], l)
+    pc.shot('level')
+    asked = pc.run('cat /tmp/wpctl')
+    check('but never above its full', '-l 1.0' in asked and 'SINK' in asked, asked)
+    pc.keys('audiomute')
+    time.sleep(0.3)
+    check('another silences it', (level() or {}).get('off') is True, level())
+    pc.shot('level-off')
+    down = lambda on: pc.events({'type': 'key', 'data': {'down': on, 'key': {'type': 'qcode', 'data': 'volumedown'}}})
+    before = float(pc.run('cat /tmp/volume'))
+    down(True)
+    time.sleep(1)
+    down(False)
+    time.sleep(0.3)
+    held = float(pc.run('cat /tmp/volume'))
+    time.sleep(0.5)
+    check('held, it goes on, and stops when let go', before - held >= 15 and float(pc.run('cat /tmp/volume')) == held, (before, held))
+    check('the sign goes away', bool(until(lambda: level() is None, 4)))
+
+    # ---- pictures ----
+    folder = '~/Pictures/Screenshots'
+    files = lambda: [f for f in pc.run(f'ls {folder} 2>/dev/null').splitlines() if f]
+
+    def fetch(name):
+        """The picture as Lemnis kept it."""
+        data = pc.run(f'base64 -w0 "$HOME/Pictures/Screenshots/{name}"; echo')
+        return Image.open(io.BytesIO(base64.b64decode(data))).convert('RGB')
+
+    pc.start('foot')
+    until(lambda: pc.state()['windows'], 15)
+    pc.rested()
+    pc.to(40, 300)
+    time.sleep(1.2)
+    pc.keys('print')
+    until(files, 8)
+    time.sleep(0.5)
+    names = files()
+    check('a picture of the screen is kept', len(names) == 1 and bool(re.fullmatch(r'Screenshot \d{4}-\d\d-\d\d \d\d-\d\d-\d\d\.png', names[0])), names)
+    s = pc.state()
+    said = s['notices']
+    check('and said to be', len(said) == 1 and said[0]['title'] == 'Screenshot saved', said)
+    pc.shot('taken')
+    own = fetch(names[0])
+    pc.to(*said[0]['close'])
+    pc.click()
+    time.sleep(0.3)
+    check('its × puts that away', pc.state()['notices'] == [])
+    pc.to(40, 300)
+    time.sleep(0.3)
+    real = picture('real')
+    # The pointer is on the screen, not in the picture, and nothing else.
+    apart = [(x, y) for x, y in itertools.product(range(0, 1600, 3), range(0, 880, 3))
+             if max(abs(a - b) for a, b in zip(own.getpixel((x, y)), real.getpixel((x, y)))) > 8]
+    outside = [p for p in apart if not (36 <= p[0] <= 70 and 296 <= p[1] <= 335)]
+    check('it is what is on the screen, the right way up, without the pointer',
+          own.size == (1600, 900) and len(outside) < 60 and own.getpixel((40, 300)) != (0, 0, 0), (own.size, len(apart), outside[:4]))
+
+    pc.run("root:printf '#!/bin/sh\\necho \\\"$1\\\" > /tmp/opened\\n' > /usr/local/bin/xdg-open; chmod 755 /usr/local/bin/xdg-open")
+    w = pc.state()['windows'][0]
+    c = pc.state()['camera']
+    pc.keys('alt', 'print')
+    until(lambda: len(files()) == 2, 8)
+    time.sleep(0.4)
+    part = fetch(files()[-1])
+    check('Alt: only the window in use', near(part.size[0], w['width'], 2) and near(part.size[1], w['height'], 2), (part.size, w))
+
+    whole = part
+    far = {'x': w['x'] + 200, 'y': w['y'] - 300}
+    pc.ask(f"fly {far['x']} {far['y']} 0.5")
+    pc.rested()
+    count = len(files())
+    pc.keys('alt', 'print')
+    until(lambda: len(files()) > count, 8)
+    time.sleep(0.4)
+    part = fetch(files()[-1])
+    check('as big as it is, also far away and half out of view', part.size == whole.size and alike(part, whole) < 0.01,
+          (part.size, whole.size))
+    pc.run(f'rm "$HOME/Pictures/Screenshots/{files()[-1]}"')
+    pc.ask(f"fly {c['x']} {c['y']} 1")
+    pc.rested()
+    pc.keys('alt', 'print')
+    until(lambda: len(files()) > count, 8)
+    time.sleep(0.4)
+    pc.run(f'rm "$HOME/Pictures/Screenshots/{files()[0]}"')
+    pc.to(*pc.state()['notices'][0]['at'])
+    pc.click()
+    time.sleep(0.5)
+    opened = pc.run('cat /tmp/opened').strip().strip('"')
+    check('a press on what is said opens the picture', opened.endswith('/Pictures/Screenshots/' + files()[-1]), opened)
+    pc.to(40, 300)
+    pc.keys('shift', 'print')
+    time.sleep(0.3)
+    check('Shift: the part is chosen first', pc.state()['picking'])
+    pc.keys('esc')
+    time.sleep(0.2)
+    check('or not, after all', not pc.state()['picking'] and len(files()) == 2)
+    pc.keys('shift', 'print')
+    time.sleep(0.2)
+    pc.to(300, 200)
+    pc.button(True)
+    for i in range(1, 11):
+        pc.to(300 + 40 * i, 200 + 25 * i)
+    time.sleep(0.2)
+    pc.shot('picking')
+    pc.button(False)
+    until(lambda: len(files()) == 3, 8)
+    time.sleep(0.4)
+    part = fetch(files()[-1])
+    check('what is drawn around is taken', part.size == (400, 250), part.size)
+    check('and nothing was dragged by it', pc.state()['camera'] == c and not pc.state()['picking'])
+    plain = real.crop((300, 200, 700, 450))
+    check('without the shade and the line', alike(part, plain) < 0.02, f'{alike(part, plain):.1%}')
+
+    # ---- what was copied, in an app ----
+    look = ("import Gtk from 'gi://Gtk?version=4.0';import Gdk from 'gi://Gdk';import GLib from 'gi://GLib';"
+            "Gtk.init();const w=new Gtk.Window();w.present();GLib.timeout_add(0,1500,()=>{const c=w.get_clipboard();"
+            "c.read_texture_async(null,(o,r)=>{try{const t=c.read_texture_finish(r);print('COPIED',t.width,t.height)}"
+            "catch(e){print('NOT',e.message)}loop.quit()});return false});const loop=new GLib.MainLoop(null,false);loop.run();")
+    pc.run('echo ' + base64.b64encode(look.encode()).decode() + ' | base64 -d > /tmp/look.js')
+    pc.start('gjs', '-m', '/tmp/look.js')
+    got = until(lambda: next((l for l in pc.run('cat /tmp/app.log').splitlines() if l.startswith(('COPIED', 'NOT'))), None), 20)
+    check('and an app can paste it', got == 'COPIED 400 250', got)
+    time.sleep(1)
+
+    # ---- what apps say ----
+    notices = lambda: pc.state()['notices']
+    for n in notices():
+        pc.to(*n['close'])
+        pc.click()
+        time.sleep(0.1)
+    pc.to(40, 300)
+    pc.run(BUS + 'setsid gdbus monitor --session --dest org.freedesktop.Notifications > /tmp/heard 2>&1 &')
+    time.sleep(0.5)
+    heard = lambda: pc.run('cat /tmp/heard')
+    pc.run('true')
+    one = tell(title='Dinner at eight?', body='The table is kept until a quarter past. Will you come, or shall I ask the others first?',
+               actions="['default', 'Open', 'yes', 'Yes', 'no', 'No']")
+    n = until(notices, 3)
+    check('an app can say something', isinstance(one, int) and bool(n) and n[0]['id'] == one and n[0]['title'] == 'Dinner at eight?', (one, n))
+    check('with buttons', bool(n) and len(n[0]['buttons']) == 2, n)
+    two = tell(app='foot', title='Say it again, İğdır', body='a <b>b</b>\\nnext line', hints="{'urgency': <byte 2>, 'x': <(1, 'a', [<2>])>}", time=0)
+    time.sleep(0.3)
+    n = notices()
+    check('the newest is above the others', [x['id'] for x in n] == [two, one] and n[0]['urgent'], n)
+    pc.shot('notices')
+    again = tell(title='Dinner at nine!', old=one)
+    n = notices()
+    check('it can be said anew in its place', again == one and [x['title'] for x in n] == ['Say it again, İğdır', 'Dinner at nine!'], n)
+    tell(title='Dinner?', body='x', old=one, actions="['yes', 'Yes', 'no', 'No']")
+    pc.to(*notices()[1]['buttons'][1])
+    time.sleep(0.2)
+    pc.shot('notices-over')
+    pc.click()
+    time.sleep(0.4)
+    h = heard()
+    check('a press on a button is told to the app', f"ActionInvoked (uint32 {one}, 'no')" in h and f'NotificationClosed (uint32 {one}, uint32 2)' in h, h[-400:])
+    s = pc.state()
+    check('and is nobody else\'s', [x['id'] for x in s['notices']] == [two] and s['camera'] == c)
+    pc.ask(f"fly {c['x'] + 3000} {c['y']} 1")
+    pc.rested()
+    pc.to(*notices()[0]['at'])
+    pc.click()
+    pc.rested()
+    s = pc.state()
+    check('a press on the card goes to the app', s['notices'] == [] and abs(s['camera']['x'] - c['x']) < 1600, (s['camera'], c))
+    pc.to(40, 300)
+    three = tell(title='Soon gone', time=2000)
+    check('one goes by itself when its time is over', bool(until(lambda: not notices(), 5)) and f'(uint32 {three}, uint32 1)' in heard())
+    four = tell(title='Read slowly', time=2000)
+    pc.to(*notices()[0]['at'])
+    time.sleep(3)
+    check('but not under the pointer', len(notices()) == 1)
+    pc.run(BUS + 'gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications '
+           f'--method org.freedesktop.Notifications.CloseNotification {four}')
+    time.sleep(0.3)
+    check('an app can take it back', notices() == [] and f'(uint32 {four}, uint32 3)' in heard())
+    info = pc.run(BUS + 'gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.GetServerInformation')
+    check('it says who it is', "'Lemnis'" in info and "'1.2'" in info, info)
+    wrong = pc.run(BUS + 'busctl --user call org.freedesktop.Notifications /org/freedesktop/Notifications org.freedesktop.Notifications Notify su a 1; '
+                   'busctl --user call org.freedesktop.Notifications /org/freedesktop/Notifications org.freedesktop.Notifications Dance')
+    check('what is wrong is refused', wrong.count('Not understood') == 1 and wrong.count('no such method') == 1, wrong)
+    pc.to(40, 300)
+    for i in range(40):
+        tell(title=f'Number {i}', body='one two three ' * 100)
+    n = notices()
+    check('however many they are, they fit', 1 < len(n) <= 4 and n[0]['title'] == 'Number 39', [x['title'] for x in n])
+    pc.shot('many')
+
+    # ---- while a window has the whole screen ----
+    pc.run(BUS + 'for i in $(seq 1 60); do gdbus call --session --dest org.freedesktop.Notifications --object-path '
+           '/org/freedesktop/Notifications --method org.freedesktop.Notifications.CloseNotification $i; done > /dev/null')
+    until(lambda: not notices(), 5)
+    pc.start('foot', '--fullscreen')
+    until(lambda: not pc.state()['dock']['shown'], 15)
+    pc.rested()
+    tell(title='Later', time=2000)
+    urgent = tell(title='Now', hints="{'urgency': <byte 2>}")
+    time.sleep(2.6)
+    check('over a film only what is urgent', [x['title'] for x in notices()] == ['Now'], notices())
+    pc.keys('meta_l', 'q')
+    until(lambda: pc.state()['dock']['shown'], 5)
+    time.sleep(0.3)
+    check('the rest waits until it is over', [x['title'] for x in notices()] == ['Now', 'Later'], notices())
+
+    for name in pc.ask('theme'):
+        pc.ask(f'theme {name}')
+        tell(title='Merhaba dünya', body='A few words more, and 今日は', old=urgent, actions="['yes', 'Yes', 'no', 'No']")
+        pc.keys('volumeup')
+        time.sleep(0.4)
+        pc.shot('notice-' + name.replace(' ', '-'))
+    log = pc.run('cat /tmp/lemnis.log')
+    bad = [l for l in log.splitlines() if any(b in l for b in ('ERROR', 'panicked', 'not drawn', 'cannot notify'))]
+    check('no errors', not bad, ' | '.join(bad[:4]))
+
+
 def told():
     """The system ends it, as when the computer is turned off."""
     until(pc.state, 30)
@@ -482,8 +728,8 @@ def crash():
     check('where one can write', pc.run('ls ~/x 2>&1').strip().endswith('/x') and 'No such' not in pc.run('ls ~/x 2>&1'))
 
 
-signal.alarm(560)
-chosen = [p for p in (use, bars, looks, apps, told, crash) if p.__name__ in sys.argv[1:] or not sys.argv[1:]]
+signal.alarm(900)
+chosen = [p for p in (use, bars, looks, apps, keys, told, crash) if p.__name__ in sys.argv[1:] or not sys.argv[1:]]
 for part in chosen:
     pc = Computer()
     try:

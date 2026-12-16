@@ -1,6 +1,7 @@
 // The Lemnis without GNOME, used with a virtual mouse in a headless GNOME
 // Shell: core/test.sh. The GNOME extension is off: only the window counts.
 import Clutter from 'gi://Clutter';
+import GdkPixbuf from 'gi://GdkPixbuf';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
@@ -13,6 +14,8 @@ export default async ({say, check, sleep, mouse, shot, disable, root}) => {
     const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.NONE});
     launcher.setenv('WAYLAND_DISPLAY', 'lemnis-test', true);
     launcher.setenv('XKB_DEFAULT_LAYOUT', 'tr', true);
+    // Never the sound of the computer this is run on.
+    launcher.setenv('LEMNIS_SOUND', 'false', true);
     const proc = launcher.spawnv([`${root}/core/target/debug/lemnis`]);
     let win = null;
     for (let i = 0; i < 80 && !win; i++) {
@@ -174,6 +177,33 @@ export default async ({say, check, sleep, mouse, shot, disable, root}) => {
     await sleep(800);
     s = state();
     check('Alt+Q closes it, and another is in use', s.windows.length === 2 && s.windows.some(w => w.focused));
+
+    // A picture of it, in the home folder of the test; the Shell around has
+    // the key for itself otherwise.
+    const own = new Gio.Settings({schema_id: 'org.gnome.shell.keybindings'});
+    for (const name of ['show-screenshot-ui', 'screenshot', 'screenshot-window'])
+        own.set_strv(name, []);
+    const folder = `${GLib.get_home_dir()}/Pictures/Screenshots`;
+    check('the test has a home of its own', GLib.get_home_dir() !== `/home/${GLib.get_user_name()}`);
+    await sleep(300);
+    key(Clutter.KEY_Print, true);
+    await sleep(50);
+    key(Clutter.KEY_Print, false);
+    let png = null;
+    for (let i = 0; i < 30 && !png; i++) {
+        await sleep(100);
+        png = GLib.file_test(folder, GLib.FileTest.IS_DIR) && GLib.Dir.open(folder, 0).read_name();
+    }
+    await sleep(300);
+    const image = png && GdkPixbuf.Pixbuf.new_from_file(`${folder}/${png}`);
+    const dark = y => {
+        const row = image.get_rowstride() * y, pixels = image.get_pixels();
+        return Math.max(...pixels.slice(row + 30, row + 33)) < 60;
+    };
+    check('Print takes a picture, the dock at its bottom', image &&
+        near(image.get_width(), screen.width, 1) && dark(image.get_height() - 20) && !dark(20),
+    png);
+    check('and Lemnis says so', state().notices.length === 1);
 
     for (const app of apps)
         app.force_exit();

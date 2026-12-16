@@ -6,16 +6,21 @@
 
 mod backend;
 mod bar;
+#[cfg(feature = "screen")]
+mod bus;
 mod clock;
 mod control;
 mod ending;
 mod input;
+mod notices;
 mod picture;
 mod protocols;
 mod render;
 #[cfg(feature = "screen")]
 mod screen;
 mod settings;
+mod shot;
+mod sound;
 mod state;
 mod ui;
 mod windowed;
@@ -46,6 +51,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     control::listen(&event_loop.handle(), &state.socket)?;
     ending::listen(&event_loop.handle())?;
     ui::listen(&mut state)?;
+    sound::listen(&mut state)?;
+    shot::listen(&mut state)?;
+    // In a window, the desktop around has what apps say.
+    #[cfg(feature = "screen")]
+    if !state.backend.windowed() {
+        bus::listen(&mut state)?;
+    }
     tracing::info!(socket = ?state.socket, "ready");
 
     let command: Vec<_> = std::env::args_os().skip(1).collect();
