@@ -28,8 +28,14 @@ The window key is Alt in a window and Super on the screen itself
 | Alt + 0, Alt + 1 | show all, the window in use at 100% |
 | Alt + arrows, Alt + Tab | the next window that way, the one longest unused |
 | Alt + F, Alt + Q | fill the screen and back, close |
+| Alt + T | the next theme |
 | Ctrl + Alt + F1 to F12 | another terminal or session (on the screen itself) |
 | Ctrl + Alt + Backspace | end Lemnis (on the screen itself) |
+
+## Settings
+`~/.config/lemnis/settings`, read at the start, lines of `name = value`. So far
+there is `theme`: 16-bit, 16-bit night, 8-bit, Super, Handheld, Night, Paper or
+Nineties.
 
 ## On the login screen
 `core/install.sh`, on Arch or CachyOS: makes a package and installs it; Lemnis is
@@ -53,11 +59,17 @@ card has one monitor and no 3D, so real drivers are not tried there.
   extension's `lib/`: `tests/golden.js` asks that code, `tests/golden.rs`
   compares. After changing `lib/geometry.js` or `lib/cluster.js`:
   `gjs -m core/canvas/tests/golden.js > core/canvas/tests/golden.json`.
+- `pixels/`: what the desktop is drawn with: a pixel font with Turkish and
+  Western European letters, symbols, title bars and themes, as tables and rules,
+  no picture files. One Lemnis pixel is 2×2 units of the canvas. Titles the font
+  cannot write are in an ordinary one (`shell/src/words.rs`). `design/` is the
+  draft it comes from: open `design/index.html`.
 - `shell/`: the compositor, on [Smithay](https://github.com/Smithay/smithay)
   (MIT). Windows and the pointer are in canvas coordinates throughout; only
   drawing knows the camera.
 - `$XDG_RUNTIME_DIR/<wayland socket>.lemnis`: other programs of the user ask
-  for `state`, `show-all` or `fly X Y ZOOM`, a line each, answered in JSON.
+  for `state`, `show-all`, `fly X Y ZOOM` or `theme [NAME]`, a line each,
+  answered in JSON.
 
 ## Not there yet
 Several monitors, X11 apps, panels, notifications, a lock screen, screen sharing, touch, input

@@ -1,0 +1,7 @@
+[package]
+name = "lemnis-pixels"
+description = "What Lemnis is drawn with: a pixel font, symbols and themes, no picture files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true

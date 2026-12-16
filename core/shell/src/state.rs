@@ -8,8 +8,9 @@ use std::{
 };
 
 use lemnis_canvas::{camera, place, Camera, Motion, Point, Rect};
+use lemnis_pixels::Theme;
 use smithay::{
-    backend::renderer::ImportMemWl,
+    backend::renderer::{element::Id, ImportMemWl},
     desktop::{PopupManager, Window, WindowSurfaceType},
     input::{pointer::CursorImageStatus, Seat, SeatState},
     output::Output,
@@ -48,6 +49,7 @@ use crate::{
     ending::Ending,
     input::Input,
     render::Scene,
+    settings,
 };
 
 /// Between windows placed beside each other.
@@ -68,6 +70,8 @@ pub struct Placed {
     pub barred: bool,
     pub fullscreen: bool,
     pub bar: Option<Bar>,
+    /// Of the line on three of its sides, and of its shadow on two.
+    pub lines: [Id; 5],
 }
 
 #[derive(Clone, Copy)]
@@ -142,6 +146,7 @@ pub struct Lemnis {
     pub backend: Backend,
     pub output: Output,
     pub scene: Scene,
+    pub theme: &'static Theme,
     pub dirty: bool,
 
     /// The lowest first.
@@ -206,6 +211,7 @@ impl Lemnis {
             backend,
             output,
             scene,
+            theme: settings::theme(),
             dirty: true,
             windows: Vec::new(),
             focused: None,

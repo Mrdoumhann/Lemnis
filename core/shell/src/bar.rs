@@ -2,21 +2,14 @@
 //! (Blender, mpv, most games). Others, GNOME's for one, draw their own.
 
 use lemnis_canvas::{Point, Rect};
-use pangocairo::{cairo, pango};
-use smithay::{
-    backend::{allocator::Fourcc, renderer::element::memory::MemoryRenderBuffer},
-    input::pointer::CursorIcon,
-    utils::Transform,
-};
+use lemnis_pixels::{bar, bar::Button, font, Theme, UNIT};
+use smithay::{backend::renderer::gles::GlesRenderer, input::pointer::CursorIcon};
 
-use crate::input::Edges;
+use crate::{input::Edges, picture::Picture, words::Words};
 
-pub const HEIGHT: i32 = 32;
-/// It goes on under the window, so that no gap shows between them at any zoom.
-const UNDER: i32 = 2;
-const BUTTON: f64 = 24.0;
-const SIDE: f64 = (HEIGHT as f64 - BUTTON) / 2.0;
-const RADIUS: f64 = 12.0;
+pub const HEIGHT: i32 = bar::HEIGHT * UNIT;
+/// The line around a window, outside of it.
+pub const EDGE: i32 = bar::EDGE * UNIT;
 /// How far from its edge a window is still taken by it, on the screen.
 const GRIP: f64 = 6.0;
 /// And how far from a corner along the edge both sides are.
@@ -70,18 +63,21 @@ pub fn part_at(frame: Rect, at: Point, zoom: f64) -> Option<Part> {
     if y >= HEIGHT as f64 {
         return None;
     }
-    let from_right = frame.width - x;
-    Some(match from_right {
-        r if r < SIDE + BUTTON => Part::Close,
-        r if r < SIDE + 2.0 * BUTTON + 4.0 => Part::Fill,
-        _ => Part::Title,
+    // The bar is as much wider than the window as the line on each side.
+    let from_right = (frame.width - x + EDGE as f64) / UNIT as f64;
+    Some(match bar::button_at(from_right) {
+        Some(Button::Close) => Part::Close,
+        Some(Button::Fill) => Part::Fill,
+        None => Part::Title,
     })
 }
 
 /// All the picture of a bar depends on.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Look {
+    pub theme: &'static Theme,
     pub title: String,
+    /// Of the window.
     pub width: i32,
     pub scale: f64,
     pub in_use: bool,
@@ -92,100 +88,67 @@ pub struct Look {
 
 pub struct Bar {
     look: Look,
-    pub picture: MemoryRenderBuffer,
-    /// In the canvas's units.
-    pub size: (i32, i32),
+    pub picture: Picture,
+    /// In the canvas's units, the line on both sides included.
+    pub width: i32,
+    /// A title that is not in pixels, and where it begins in the bar.
+    pub title: Option<(Picture, i32)>,
 }
 
 impl Bar {
     /// The bar as it is, or drawn anew if it should look otherwise.
-    pub fn keep(bar: &mut Option<Self>, look: Look) {
+    pub fn keep(bar: &mut Option<Self>, look: Look, words: &mut Words, renderer: &mut GlesRenderer) {
         if bar.as_ref().is_some_and(|b| b.look == look) {
             return;
         }
-        let size = (look.width.max(1), HEIGHT + UNDER);
-        match draw(&look, size) {
-            Ok(picture) => *bar = Some(Self { look, picture, size }),
+        match Self::draw(look, words, renderer) {
+            Ok(drawn) => *bar = Some(drawn),
             Err(e) => tracing::warn!("a title bar is not drawn: {e}"),
         }
     }
+
+    fn draw(
+        look: Look,
+        words: &mut Words,
+        renderer: &mut GlesRenderer,
+    ) -> Result<Self, smithay::backend::renderer::gles::GlesError> {
+        let width = pixels(look.width);
+        let room = bar::room(look.theme, width);
+        // Also where the pixel font lacks a letter: all of it then, not half.
+        let ordinary = (!look.theme.pixel_titles || !font::has(&look.title)) && room > 12;
+        let scale = look.scale * UNIT as f64;
+        let line = ordinary.then(|| words.line(&look.title, 7.0 * scale, room as f64 * scale));
+        let (image, title) = bar::draw(look.theme, &bar::Look {
+            width,
+            title: &look.title,
+            ordinary: line.as_ref().map(|l| (l.width() as f64 / scale).ceil() as i32),
+            in_use: look.in_use,
+            filled: look.filled,
+            hover: match look.hover {
+                Some(Part::Close) => Some(Button::Close),
+                Some(Part::Fill) => Some(Button::Fill),
+                _ => None,
+            },
+        });
+        let title = match line.filter(|l| l.width() > 0) {
+            Some(line) => {
+                let (pixels, size) = line.draw(words, title.ink, (HEIGHT as f64 * look.scale) as i32);
+                Some((Picture::new(renderer, &pixels, size)?, title.x * UNIT))
+            }
+            None => None,
+        };
+        Ok(Self {
+            picture: Picture::new(renderer, &image.bytes(), (image.width, image.height))?,
+            width: width * UNIT,
+            title,
+            look,
+        })
+    }
 }
 
-fn draw(look: &Look, size: (i32, i32)) -> Result<MemoryRenderBuffer, Box<dyn std::error::Error>> {
-    let pixels = |v: i32| (v as f64 * look.scale).round().max(1.0) as i32;
-    let (width, height) = (pixels(size.0), pixels(size.1));
-    let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, width, height)?;
-    {
-        let c = cairo::Context::new(&surface)?;
-        c.scale(width as f64 / size.0 as f64, height as f64 / size.1 as f64);
-        let (w, middle) = (size.0 as f64, HEIGHT as f64 / 2.0);
-        let quarter = std::f64::consts::FRAC_PI_2;
-        c.arc(RADIUS, RADIUS, RADIUS, -2.0 * quarter, -quarter);
-        c.arc(w - RADIUS, RADIUS, RADIUS, -quarter, 0.0);
-        c.line_to(w, size.1 as f64);
-        c.line_to(0.0, size.1 as f64);
-        c.close_path();
-        match look.in_use {
-            true => c.set_source_rgb(0.165, 0.157, 0.204),
-            false => c.set_source_rgb(0.133, 0.125, 0.165),
-        }
-        c.fill()?;
-
-        let ink = if look.in_use { 0.93 } else { 0.62 };
-        let buttons = SIDE + 2.0 * BUTTON + 4.0;
-        // ---- the title, in the middle while there is room ----
-        let room = w - 2.0 * (buttons + 8.0);
-        if room > 24.0 {
-            let layout = pangocairo::functions::create_layout(&c);
-            let mut font = pango::FontDescription::from_string("Adwaita Sans, Sans");
-            font.set_weight(pango::Weight::Semibold);
-            font.set_absolute_size(13.0 * pango::SCALE as f64);
-            layout.set_font_description(Some(&font));
-            layout.set_single_paragraph_mode(true);
-            layout.set_ellipsize(pango::EllipsizeMode::End);
-            layout.set_alignment(pango::Alignment::Center);
-            layout.set_width((room * pango::SCALE as f64) as i32);
-            layout.set_text(&look.title);
-            let (_, high) = layout.pixel_size();
-            c.set_source_rgb(ink, ink, ink);
-            c.move_to(buttons + 8.0, ((HEIGHT - high) as f64 / 2.0).round());
-            pangocairo::functions::show_layout(&c, &layout);
-        }
-
-        // ---- the buttons ----
-        let close = w - SIDE - BUTTON / 2.0;
-        let fill = close - BUTTON - 4.0;
-        for (x, part) in [(close, Part::Close), (fill, Part::Fill)] {
-            if look.hover == Some(part) {
-                c.arc(x, middle, BUTTON / 2.0, 0.0, 4.0 * quarter);
-                match part {
-                    Part::Close => c.set_source_rgb(0.75, 0.22, 0.27),
-                    _ => c.set_source_rgba(1.0, 1.0, 1.0, 0.14),
-                }
-                c.fill()?;
-            }
-        }
-        c.set_source_rgb(ink, ink, ink);
-        c.set_line_width(1.5);
-        c.set_line_cap(cairo::LineCap::Round);
-        c.set_line_join(cairo::LineJoin::Round);
-        let r = 4.0;
-        for d in [-r, r] {
-            c.move_to(close - r, middle + d);
-            c.line_to(close + r, middle - d);
-        }
-        let r = if look.filled { 3.0 } else { 4.5 };
-        c.rectangle(fill - r, middle - r, 2.0 * r, 2.0 * r);
-        c.stroke()?;
-    }
-    surface.flush();
-    let stride = surface.stride();
-    debug_assert_eq!(stride, width * 4);
-    let data = surface.data()?;
-    // The place it takes is given when it is drawn, so its own scale is 1.
-    Ok(MemoryRenderBuffer::from_slice(
-        &data, Fourcc::Argb8888, (width, height), 1, Transform::Normal, None,
-    ))
+/// How many pixels the frame of a window so wide has.
+fn pixels(width: i32) -> i32 {
+    (width.max(1) + UNIT - 1) / UNIT + 2 * bar::EDGE
 }
 
 #[cfg(test)]
@@ -197,7 +160,7 @@ mod tests {
         let frame = Rect::new(100.0, 50.0, 400.0, 300.0);
         let at = |x, y, zoom| part_at(frame, Point { x, y }, zoom);
         assert_eq!(at(300.0, 60.0, 1.0), Some(Part::Title));
-        assert_eq!(at(485.0, 66.0, 1.0), Some(Part::Close));
+        assert_eq!(at(479.0, 66.0, 1.0), Some(Part::Close));
         assert_eq!(at(455.0, 66.0, 1.0), Some(Part::Fill));
         assert_eq!(at(300.0, 200.0, 1.0), None);
         assert_eq!(at(80.0, 200.0, 1.0), None);
@@ -208,14 +171,10 @@ mod tests {
     }
 
     #[test]
-    fn a_picture() {
-        let mut bar = None;
-        for width in [1, 40, 800, 5120] {
-            let look = Look {
-                title: "Çığ — Blender".into(), width, scale: 1.25, in_use: true, filled: false, hover: None,
-            };
-            Bar::keep(&mut bar, look);
-            assert_eq!(bar.as_ref().map(|b| b.size), Some((width, HEIGHT + UNDER)));
+    fn an_odd_width_is_covered() {
+        for width in 1..9 {
+            let over = pixels(width) * UNIT - width - 2 * EDGE;
+            assert!((0..UNIT).contains(&over), "{width}");
         }
     }
 }

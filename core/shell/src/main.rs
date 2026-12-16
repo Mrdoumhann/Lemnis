@@ -9,12 +9,15 @@ mod bar;
 mod control;
 mod ending;
 mod input;
+mod picture;
 mod protocols;
 mod render;
 #[cfg(feature = "screen")]
 mod screen;
+mod settings;
 mod state;
 mod windowed;
+mod words;
 
 use smithay::reexports::{calloop::EventLoop, wayland_server::Display};
 

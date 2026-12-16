@@ -4,6 +4,7 @@
 //!   state           where the camera and the windows are, as JSON
 //!   fly X Y ZOOM    move the camera
 //!   show-all        everything in view
+//!   theme [NAME]    the themes there are, or wear one of them
 
 use std::{
     ffi::OsStr,
@@ -14,6 +15,7 @@ use std::{
 };
 
 use lemnis_canvas::{camera::{MAX_ZOOM, MIN_ZOOM}, Camera};
+use lemnis_pixels::{theme::THEMES, Theme};
 use serde_json::{json, Value};
 use smithay::{
     reexports::calloop::{generic::Generic, Interest, LoopHandle, Mode, PostAction},
@@ -65,6 +67,14 @@ fn answer(stream: UnixStream, state: &mut Lemnis) -> std::io::Result<()> {
             }
             _ => json!({"error": "fly X Y ZOOM"}),
         },
+        ["theme"] => json!(THEMES.iter().map(|t| t.name).collect::<Vec<_>>()),
+        ["theme", ..] => match Theme::named(&words[1..].join(" ")) {
+            Some(theme) => {
+                state.wear(theme);
+                json!({"ok": true})
+            }
+            None => json!({"error": "no such theme"}),
+        },
         _ => json!({"error": "unknown"}),
     };
     (&stream).write_all(format!("{reply}\n").as_bytes())
@@ -92,6 +102,6 @@ fn describe(state: &Lemnis) -> Value {
     json!({
         "camera": {"x": c.x, "y": c.y, "zoom": c.zoom}, "moving": state.motion.busy(),
         "screen": {"width": a.width, "height": a.height}, "windows": windows,
-        "pointer": {"x": p.x, "y": p.y},
+        "pointer": {"x": p.x, "y": p.y}, "theme": state.theme.name,
     })
 }

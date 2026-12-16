@@ -141,6 +141,7 @@ enum Action {
     Go(f64, f64),
     Next,
     Fill,
+    Theme,
     /// To another of the computer's terminals.
     #[cfg(feature = "screen")]
     Switch(i32),
@@ -231,6 +232,7 @@ impl Lemnis {
                 key::KEY_Return => Action::Terminal,
                 key::KEY_q => Action::Close,
                 key::KEY_f => Action::Fill,
+                key::KEY_t => Action::Theme,
                 key::KEY_0 => Action::ShowAll,
                 key::KEY_1 => Action::Full,
                 key::KEY_plus | key::KEY_equal | key::KEY_KP_Add => Action::Zoom(NOTCH * NOTCH),
@@ -274,6 +276,7 @@ impl Lemnis {
                     self.toggle_fill(&window);
                 }
             }
+            Action::Theme => self.wear(self.theme.next()),
             Action::ShowAll => self.show_all(),
             Action::Full => match self.focused.clone() {
                 Some(window) => self.centre(&window),

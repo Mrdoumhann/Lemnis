@@ -170,6 +170,7 @@ impl XdgShellHandler for Lemnis {
             barred: false,
             fullscreen: false,
             bar: None,
+            lines: std::array::from_fn(|_| smithay::backend::renderer::element::Id::new()),
         });
     }
 

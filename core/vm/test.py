@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Lemnis on the screen itself, used in a virtual computer: core/vm/build.sh,
-then core/vm/test.py. Pictures of it go to core/target/vm."""
+then core/vm/test.py [use bars looks told crash]. Pictures of it go to
+core/target/vm."""
 import signal, sys, time
 from computer import Computer, OUT
 
@@ -249,6 +250,69 @@ def bars():
     check('and pressed, it closes', bool(until(lambda: not pc.state()['windows'], 5)))
 
 
+def looks():
+    """The themes, and that their pixels stay clean at any zoom."""
+    until(pc.state, 30)
+    pc.start('foot', '-T', '"Çığ, grid.rs — İş"')
+    until(lambda: pc.state()['windows'], 15)
+    pc.start('foot', '-T', '"Видео 夜 — Player"')
+    until(lambda: len(pc.state()['windows']) == 2, 15)
+    s = pc.rested()
+    names = pc.ask('theme')
+    check('it starts in the first theme', len(names) > 4 and s['theme'] == names[0], names)
+
+    def bar(title, name):
+        s = pc.state()
+        w, c = next(w for w in s['windows'] if title in w['title']), s['camera']
+        x, y = ((w['x'] - c['x']) * c['zoom'], (w['y'] - c['y']) * c['zoom'])
+        return picture(name).crop((round(x), round(y), round(x + w['width'] * c['zoom']), round(y + 32 * c['zoom'])))
+
+    def look_at(title, zoom):
+        w = next(w for w in pc.state()['windows'] if title in w['title'])
+        pc.ask(f"fly {round(w['x']) - 100} {round(w['y']) - 100} {zoom}")
+        pc.rested()
+        time.sleep(0.3)
+
+    pc.to(1500, 880)
+    previous = None
+    for name in names:
+        check(f'{name}: is worn', pc.ask(f'theme {name}') == {'ok': True} and pc.state()['theme'] == name)
+        look_at('grid', 1)
+        whole = bar('grid', 'look-' + name.replace(' ', '-'))
+        check(f'{name}: not as the one before', previous is None or whole.size != previous.size or alike(whole, previous) > 0.05)
+        previous = whole
+        if name == 'Nineties':
+            continue
+        w, h = whole.size
+        px = whole.load()
+        blocks = [len({px[x + a, y + b] for a in (0, 1) for b in (0, 1)}) for x in range(0, w - 1, 2) for y in range(0, h - 1, 2)]
+        check(f'{name}: at 100% a pixel is 2x2 of one colour', max(blocks) == 1, f'{sum(b > 1 for b in blocks)} of {len(blocks)} mixed')
+        pure = {c for _, c in whole.getcolors(1 << 20)}
+        look_at('grid', 0.75)
+        smaller = bar('grid', 'look-smaller')
+        w, h = smaller.size
+        px = smaller.load()
+        is_pure = lambda c: any(max(abs(a - b) for a, b in zip(c, p)) <= 2 for p in pure)
+        # A pixel is 1.5 of the screen's: these rows are each inside of one.
+        rows = [[is_pure(px[x, y]) for x in range(w)] for y in (3, 9, 11, 15)]
+        blurred = sum(1 for r in rows for x in range(1, w - 1) if not any(r[x - 1:x + 2]))
+        check(f'{name}: at 75% only edges are mixed', blurred == 0, f'{blurred} too many')
+    check('a theme that is not there is refused', 'error' in pc.ask('theme none such') and pc.state()['theme'] == names[-1])
+    pc.ask(f'theme {names[0]}')
+    look_at('Player', 1)
+    written = bar('Player', 'look-ordinary')
+    tab = written.crop((20, 6, 200, 28))
+    whites = sum(n for n, c in tab.getcolors(1 << 20) if min(c) > 180)
+    check('a title the pixel font cannot write is in an ordinary one', whites > 120, whites)
+    pc.keys('meta_l', 't')
+    time.sleep(0.3)
+    check('Super+T wears the next', pc.state()['theme'] == names[1])
+    check('and it is kept', f'theme = {names[1]}' in pc.run('cat ~/.config/lemnis/settings'))
+    pc.keys('meta_l', '0')
+    pc.rested()
+    pc.shot('look-night')
+
+
 def told():
     """The system ends it, as when the computer is turned off."""
     until(pc.state, 30)
@@ -274,8 +338,9 @@ def crash():
     check('where one can write', pc.run('ls ~/x 2>&1').strip().endswith('/x') and 'No such' not in pc.run('ls ~/x 2>&1'))
 
 
-signal.alarm(360)
-for part in (use, bars, told, crash):
+signal.alarm(480)
+chosen = [p for p in (use, bars, looks, told, crash) if p.__name__ in sys.argv[1:] or not sys.argv[1:]]
+for part in chosen:
     pc = Computer()
     try:
         part()
