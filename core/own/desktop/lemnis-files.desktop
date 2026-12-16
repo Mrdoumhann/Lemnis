@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+Comment=Folders and files
+Exec=lemnis-own files %u
+Categories=System;FileManager;
+Keywords=folder;trash;disk;dosyalar;
+OnlyShowIn=Lemnis;
+StartupWMClass=lemnis-files

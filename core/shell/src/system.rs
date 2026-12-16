@@ -95,9 +95,7 @@ fn follow(tell: &Sender<Heard>) -> Result<(), Wrong> {
     // is watched for; only what the keeper of the sessions says counts.
     let true_word = |m: &Message, about: Option<&str>| {
         let (sender, path) = m.from();
-        let driver = "org.freedesktop.DBus";
-        let keeper = bus.call(driver, "/org/freedesktop/DBus", driver, "GetNameOwner", &[LOGIN])
-            .and_then(|m| m.text());
+        let keeper = bus.owner(LOGIN);
         let so = !sender.is_empty() && keeper.is_ok_and(|k| k == sender) && about == Some(path.as_str());
         if !so {
             tracing::warn!("{sender} said to be the system, about {path}");

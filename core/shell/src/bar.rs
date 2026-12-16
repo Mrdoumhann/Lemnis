@@ -5,7 +5,9 @@ use lemnis_canvas::{Point, Rect};
 use lemnis_pixels::{bar, bar::Button, font, Theme, UNIT};
 use smithay::{backend::renderer::gles::GlesRenderer, input::pointer::CursorIcon};
 
-use crate::{input::Edges, picture::Picture, words::Words};
+use lemnis_words::Words;
+
+use crate::{input::Edges, picture::Picture};
 
 pub const HEIGHT: i32 = bar::HEIGHT * UNIT;
 /// The line around a window, outside of it.

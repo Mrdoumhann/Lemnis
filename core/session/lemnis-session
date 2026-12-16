@@ -8,12 +8,12 @@ passed=(WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
 if [[ ${1:-} == --inside ]]; then
     # Lemnis is up, and this is the first it opens. The services of the user
     # (portals and the like) are told where it is, then started.
+    [[ -n ${DISPLAY:-} ]] && passed+=(DISPLAY)
     systemctl --user import-environment "${passed[@]}"
     if command -v dbus-update-activation-environment > /dev/null; then
         dbus-update-activation-environment "${passed[@]}"
     fi
-    systemctl --user --no-block start lemnis.target
-    exec "${LEMNIS_TERMINAL:-alacritty}"
+    exec systemctl --user --no-block start lemnis.target
 fi
 
 if [[ ${1:-} != --login ]]; then
@@ -27,8 +27,9 @@ unset WAYLAND_DISPLAY DISPLAY
 systemctl --user unset-environment "${passed[@]}" DISPLAY
 systemctl --user reset-failed
 . "$shared/layout.sh"
+"$shared/first-time.sh"
 systemd-cat --identifier=lemnis lemnis "$0" --inside
 code=$?
 systemctl --user stop lemnis.target
-systemctl --user unset-environment "${passed[@]}"
+systemctl --user unset-environment "${passed[@]}" DISPLAY
 exit $code

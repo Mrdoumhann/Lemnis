@@ -20,5 +20,8 @@ podman run --rm --security-opt label=disable -v "$PWD:/src:ro" -v "$PWD/$out/car
     -e CARGO_HOME=/cargo/home -e CARGO_TARGET_DIR=/cargo/target -w /src lemnis-vm \
     cargo build --quiet --locked --release --features lemnis-shell/screen
 # Put in place whole: an open virtual computer may be running the old one.
-cp "$out/cargo/target/release/lemnis" "$out/share/lemnis.new"
-mv "$out/share/lemnis.new" "$out/share/lemnis"
+for program in lemnis lemnis-own; do
+    cp "$out/cargo/target/release/$program" "$out/share/$program.new"
+    mv "$out/share/$program.new" "$out/share/$program"
+done
+cp own/desktop/* "$out/share/"

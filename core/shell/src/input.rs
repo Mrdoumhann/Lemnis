@@ -10,14 +10,16 @@ use std::{
 use lemnis_canvas::{camera::MAX_ZOOM, place, Camera, Point, Rect};
 use smithay::{
     backend::input::{
-        AbsolutePositionEvent, Axis, AxisSource, ButtonState, InputBackend, InputEvent,
+        AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent,
         KeyState, KeyboardKeyEvent, Keycode, PointerAxisEvent, PointerButtonEvent,
         PointerMotionEvent,
     },
     desktop::{PopupManager, Window},
     input::{
         keyboard::{keysyms as key, FilterResult, ModifiersState},
-        pointer::{AxisFrame, ButtonEvent, CursorIcon, CursorImageStatus, MotionEvent},
+        pointer::{
+            AxisFrame, ButtonEvent, CursorIcon, CursorImageStatus, MotionEvent, RelativeMotionEvent,
+        },
     },
     reexports::{
         calloop::{timer::{TimeoutAction, Timer}, RegistrationToken},
@@ -25,12 +27,17 @@ use smithay::{
         wayland_server::protocol::wl_surface::WlSurface,
     },
     utils::{Logical, Point as Spot, Serial, Size, SERIAL_COUNTER},
-    wayland::{compositor::with_states, shell::xdg::SurfaceCachedState},
+    wayland::{
+        compositor::with_states,
+        pointer_constraints::{with_pointer_constraint, PointerConstraint},
+        shell::xdg::SurfaceCachedState,
+    },
 };
 
 use crate::{
     bar::Part,
     ending::Why,
+    menu::Kind,
     shot::Of,
     sound::Ask,
     state::{Anchor, Hit, Lemnis},
@@ -71,6 +78,13 @@ impl From<ResizeEdge> for Edges {
 
 const TAP: Duration = Duration::from_millis(400);
 
+/// An app that has the pointer stay.
+#[derive(Clone, Copy, PartialEq)]
+enum Hold {
+    Still,
+    Inside,
+}
+
 enum Drag {
     Pan { last: Point, trail: Vec<(Instant, Point)> },
     Move { window: Window, offset: Point, from: Point, start: Instant, was: Spot<i32, Logical> },
@@ -92,6 +106,8 @@ pub struct Input {
     armed: Option<(Window, Part)>,
     /// The last press on a title bar, for the second of a double click.
     last_press: Option<(Window, Instant)>,
+    /// What of an app the pointer is on, and where on the canvas that begins.
+    on: Option<(WlSurface, Spot<f64, Logical>)>,
     /// Keys Lemnis took; their release is not for the app either.
     taken: HashSet<Keycode>,
     /// The window key is down, and nothing else was since.
@@ -101,14 +117,7 @@ pub struct Input {
 }
 
 impl Input {
-    /// LEMNIS_MOD: alt or super. In a window the desktop around keeps Super.
-    pub fn from_env(windowed: bool) -> Self {
-        let modifier = match std::env::var("LEMNIS_MOD").as_deref() {
-            Ok("super") => Modifier::Super,
-            Ok("alt") => Modifier::Alt,
-            _ if windowed => Modifier::Alt,
-            _ => Modifier::Super,
-        };
+    pub fn new(modifier: Modifier) -> Self {
         Self {
             modifier,
             pointer: Point::default(),
@@ -118,6 +127,7 @@ impl Input {
             hover: None,
             armed: None,
             last_press: None,
+            on: None,
             taken: HashSet::new(),
             tap: None,
             held: None,
@@ -169,6 +179,10 @@ enum Action {
     Lock,
     #[cfg(feature = "screen")]
     Password(crate::lock::Key),
+    /// For something other than the lock.
+    #[cfg(feature = "screen")]
+    Allow(crate::lock::Key),
+    Menu(Kind),
 }
 
 impl Lemnis {
@@ -188,10 +202,23 @@ impl Lemnis {
         match event {
             InputEvent::Keyboard { event } => self.key::<B>(event),
             InputEvent::PointerMotion { event } => {
-                self.input.pointer.x += event.delta_x();
-                self.input.pointer.y += event.delta_y();
-                self.keep_pointer_in();
-                self.pointer_moved();
+                if self.hold() != Some(Hold::Still) {
+                    let before = self.input.pointer;
+                    self.input.pointer.x += event.delta_x();
+                    self.input.pointer.y += event.delta_y();
+                    self.keep_pointer_in();
+                    self.keep_in_hold(before);
+                    self.pointer_moved();
+                }
+                // Games look around by how far the mouse went, not to where.
+                let on = self.input.on.clone();
+                if let Some(pointer) = self.seat.get_pointer().filter(|_| on.is_some()) {
+                    let delta = (event.delta_x(), event.delta_y()).into();
+                    let delta_unaccel = (event.delta_x_unaccel(), event.delta_y_unaccel()).into();
+                    let utime = event.time();
+                    pointer.relative_motion(self, on, &RelativeMotionEvent { delta, delta_unaccel, utime });
+                    pointer.frame(self);
+                }
             }
             InputEvent::PointerMotionAbsolute { event } => {
                 let area = self.area();
@@ -205,6 +232,68 @@ impl Lemnis {
             }
             InputEvent::PointerAxis { event } => self.wheel::<B>(event),
             _ => {}
+        }
+    }
+
+    /// How the app under the pointer holds it, if it does. Not while Lemnis
+    /// itself needs it, so that there is always a way out: Super.
+    fn hold(&self) -> Option<Hold> {
+        if self.locked() || self.asking() || self.picking() || self.ui.is_open() || self.input.drag.is_some() {
+            return None;
+        }
+        let (surface, _) = self.input.on.as_ref()?;
+        with_pointer_constraint(surface, &self.seat.get_pointer()?, |held| {
+            let held = held.filter(|h| h.is_active())?;
+            Some(match &*held {
+                PointerConstraint::Locked(_) => Hold::Still,
+                PointerConstraint::Confined(_) => Hold::Inside,
+            })
+        })
+    }
+
+    /// Not out of the window that keeps the pointer: along its side.
+    fn keep_in_hold(&mut self, before: Point) {
+        if self.hold() != Some(Hold::Inside) {
+            return;
+        }
+        let to = self.input.pointer;
+        let inside = |p: &Point| {
+            let under = self.under(self.camera.to_world(*p));
+            under.map(|(_, s, _)| s) == self.input.on.as_ref().map(|(s, _)| s.clone())
+        };
+        let ways = [to, Point { x: to.x, y: before.y }, Point { x: before.x, y: to.y }];
+        self.input.pointer = ways.into_iter().find(inside).unwrap_or(before);
+    }
+
+    /// Only an app in use may hold the pointer, and only when it is there.
+    fn grant_hold(&mut self) {
+        let (Some((surface, origin)), Some(pointer)) = (&self.input.on, self.seat.get_pointer()) else {
+            return;
+        };
+        let at = self.camera.to_world(self.input.pointer);
+        let used = self.under(at).is_some_and(|(w, ..)| Some(&w) == self.focused.as_ref());
+        if !used || self.ui.is_open() || self.input.drag.is_some() {
+            return;
+        }
+        let inside = Spot::<f64, Logical>::from((at.x - origin.x, at.y - origin.y)).to_i32_floor();
+        with_pointer_constraint(surface, &pointer, |held| {
+            if let Some(held) = held.filter(|h| !h.is_active()) {
+                if held.region().is_none_or(|r| r.contains(inside)) {
+                    held.activate();
+                }
+            }
+        });
+    }
+
+    /// Where the app drew a pointer of its own while it held the real one.
+    pub fn place_held_pointer(&mut self, surface: &WlSurface, at: Spot<f64, Logical>) {
+        if self.hold() != Some(Hold::Still) {
+            return;
+        }
+        if let Some((_, origin)) = self.input.on.as_ref().filter(|(s, _)| s == surface) {
+            let world = Point { x: origin.x + at.x, y: origin.y + at.y };
+            self.input.pointer = self.camera.to_screen(world);
+            self.keep_pointer_in();
         }
     }
 
@@ -280,6 +369,16 @@ impl Lemnis {
                 state.input.taken.insert(code);
                 return FilterResult::Intercept(everywhere);
             }
+            #[cfg(feature = "screen")]
+            if state.asking() && !sym.is_modifier_key() {
+                state.input.taken.insert(code);
+                let plain = k.raw_latin_sym_or_raw_current_sym().map(|s| s.raw());
+                let action = match state.input.held(mods) {
+                    true => (plain == Some(key::KEY_l)).then_some(Action::Lock),
+                    false => crate::lock::Key::from(sym, mods.ctrl).map(Action::Allow),
+                };
+                return FilterResult::Intercept(action);
+            }
             if state.picking() && !sym.is_modifier_key() {
                 state.input.taken.insert(code);
                 let stop = sym.raw() == key::KEY_Escape;
@@ -314,6 +413,8 @@ impl Lemnis {
                 #[cfg(feature = "screen")]
                 key::KEY_l => Action::Lock,
                 key::KEY_a => Action::Shelf,
+                key::KEY_v => Action::Menu(Kind::Copied),
+                key::KEY_Escape => Action::Menu(Kind::Computer),
                 key::KEY_0 => Action::ShowAll,
                 key::KEY_1 => Action::Full,
                 key::KEY_plus | key::KEY_equal | key::KEY_KP_Add => Action::Zoom(NOTCH * NOTCH),
@@ -329,7 +430,7 @@ impl Lemnis {
             FilterResult::Intercept(Some(action))
         });
         // The lock says whether Caps Lock is on.
-        self.dirty |= self.locked();
+        self.dirty |= self.locked() || self.asking();
         if pressed || self.input.held.as_ref().is_some_and(|(held, _)| *held == code) {
             self.stop_repeat();
         }
@@ -380,7 +481,8 @@ impl Lemnis {
         let area = self.area();
         match action {
             Action::Terminal => {
-                self.spawn(&[crate::ui::terminal()], None);
+                let terminal = self.terminal().0;
+                self.spawn(&terminal, None);
             }
             Action::Quit => self.end(Why::Asked),
             #[cfg(feature = "screen")]
@@ -389,6 +491,9 @@ impl Lemnis {
             }
             #[cfg(feature = "screen")]
             Action::Password(typed) => self.type_in_lock(typed),
+            #[cfg(feature = "screen")]
+            Action::Allow(typed) => self.type_in_asked(typed),
+            Action::Menu(kind) => self.toggle_menu(kind),
             #[cfg(feature = "screen")]
             Action::Switch(vt) => {
                 if let crate::backend::Backend::Screen(screen) = &mut self.backend {
@@ -412,6 +517,7 @@ impl Lemnis {
             }
             Action::Picture(of) => self.take(of),
             Action::Unpick => self.stop_picking(),
+            Action::Shelf if self.asking() => {}
             Action::Shelf => self.toggle_shelf(),
             Action::Typed(typed) => self.type_in_shelf(typed),
             Action::Theme => self.wear(self.theme.next()),
@@ -493,6 +599,8 @@ impl Lemnis {
             MotionEvent { location: (at.x, at.y).into(), serial: Self::serial(), time: self.now() };
         pointer.motion(self, under.clone(), &event);
         pointer.frame(self);
+        self.input.on = under.clone();
+        self.grant_hold();
         if under.is_none() && !pointer.is_grabbed() {
             // While a side is dragged, the pointer stays as it was on it.
             let icon = match &self.input.drag {

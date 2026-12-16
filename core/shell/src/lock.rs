@@ -20,6 +20,7 @@ pub enum Key {
     Letter(char),
     Back,
     Clear,
+    Escape,
     Enter,
 }
 
@@ -27,7 +28,7 @@ impl Key {
     pub fn from(sym: Keysym, ctrl: bool) -> Option<Self> {
         Some(match sym.raw() {
             key::KEY_Return | key::KEY_KP_Enter => Self::Enter,
-            key::KEY_Escape => Self::Clear,
+            key::KEY_Escape => Self::Escape,
             key::KEY_BackSpace if ctrl => Self::Clear,
             key::KEY_BackSpace => Self::Back,
             _ if ctrl => return None,
@@ -143,7 +144,7 @@ impl Lemnis {
         match typed {
             Key::Letter(c) => lock.secret.push(c),
             Key::Back => lock.secret.pop(),
-            Key::Clear => lock.secret.clear(),
+            Key::Clear | Key::Escape => lock.secret.clear(),
             Key::Enter => {
                 lock.checking = true;
                 lock.about.clear();
@@ -186,7 +187,7 @@ impl Lemnis {
             theme: self.theme.name,
             scale,
             at: (middle(area.width, lock::SIZE.0), middle(area.height, lock::SIZE.1)),
-            time: clock::now(),
+            time: clock::now(self.settings.get("clock") == "12"),
             typed: lock.secret.letters(),
             checking: lock.checking,
             about: if capitals { "Caps Lock is on".into() } else { lock.about.clone() },

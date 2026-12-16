@@ -4,11 +4,21 @@
 FROM docker.io/archlinux/archlinux:latest
 RUN pacman -Syu --noconfirm --needed linux mkinitcpio gdm gnome-keyring socat alacritty \
         libinput mesa seatd xdg-desktop-portal-gtk ttf-dejavu \
+        networkmanager wpa_supplicant hostapd dnsmasq nautilus \
     && pacman -Scc --noconfirm
 RUN sed -i 's/^MODULES=.*/MODULES=(virtio_blk virtio_pci ext4 bochs)/; s/ autodetect//; s/ microcode//' /etc/mkinitcpio.conf \
     && mkinitcpio -k "$(ls /usr/lib/modules)" -g /boot/lemnis-initrd \
     && cp "/usr/lib/modules/$(ls /usr/lib/modules)/vmlinuz" /boot/lemnis-kernel && chmod a+r /boot/lemnis-*
-RUN useradd -m tester && echo tester:tester | chpasswd && passwd -d root
+RUN useradd -m -G wheel tester && echo tester:tester | chpasswd && passwd -d root
+RUN printf '#!/bin/bash\npkexec id -u > /tmp/who 2>&1; echo "$?" >> /tmp/who\n' > /usr/local/bin/w && chmod 755 /usr/local/bin/w \
+    && printf '[Desktop Entry]\nType=Application\nName=Own\nExec=started\n' > /etc/xdg/autostart/own.desktop \
+    && printf '#!/bin/bash\necho "$XDG_CURRENT_DESKTOP" > /tmp/started\n' > /usr/local/bin/started && chmod 755 /usr/local/bin/started \
+    && printf '[Desktop Entry]\nType=Application\nName=Other\nOnlyShowIn=GNOME;\nExec=touch /tmp/started-gnome\n' > /etc/xdg/autostart/other.desktop
+# A network in the air that is only in this computer: wlan1 sends it.
+RUN printf 'interface=wlan1\nssid=Air\nhw_mode=g\nchannel=1\nwpa=2\nwpa_key_mgmt=WPA-PSK\nrsn_pairwise=CCMP\nwpa_passphrase=secret12\n' > /etc/air.conf \
+    && printf '[keyfile]\nunmanaged-devices=interface-name:wlan1\n' > /etc/NetworkManager/conf.d/air.conf \
+    && printf '#!/bin/bash\nmodprobe mac80211_hwsim radios=2; sleep 2; ip link set wlan1 up; ip addr add 10.9.0.1/24 dev wlan1\nhostapd -B /etc/air.conf; dnsmasq -i wlan1 --bind-interfaces --dhcp-range=10.9.0.10,10.9.0.20\n' > /usr/local/bin/air && chmod 755 /usr/local/bin/air \
+    && systemctl enable NetworkManager
 COPY --from=localhost/lemnis-vm /usr/local/bin/lemnis-bridge /usr/local/bin/
 COPY --from=localhost/lemnis-vm /etc/systemd/system/lemnis-bridge.service /etc/systemd/system/
 RUN mkdir -p /opt/lemnis && echo 'lemnis /opt/lemnis 9p trans=virtio,version=9p2000.L,ro,nofail 0 0' > /etc/fstab \

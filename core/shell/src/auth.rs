@@ -62,6 +62,10 @@ impl Secret {
         self.0.clear();
     }
 
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+
     pub fn letters(&self) -> usize {
         self.0.iter().filter(|b| **b & 0xc0 != 0x80).count()
     }
@@ -136,10 +140,18 @@ pub fn rules() -> Option<&'static CStr> {
 }
 
 pub fn user() -> Option<CString> {
-    // Safety: the answer is good until the next call, and is copied before.
+    // Safety: it only says who runs this.
+    name_of(unsafe { libc::getuid() })
+}
+
+pub fn name_of(uid: u32) -> Option<CString> {
+    let mut texts: Vec<c_char> = vec![0; 16 << 10];
+    // Safety: the texts found are put in `texts`, and copied while it is there.
     unsafe {
-        let found = libc::getpwuid(libc::getuid());
-        (!found.is_null()).then(|| CStr::from_ptr((*found).pw_name).to_owned())
+        let mut entry: libc::passwd = std::mem::zeroed();
+        let mut found = ptr::null_mut();
+        libc::getpwuid_r(uid, &mut entry, texts.as_mut_ptr(), texts.len(), &mut found);
+        (!found.is_null()).then(|| CStr::from_ptr(entry.pw_name).to_owned())
     }
 }
 

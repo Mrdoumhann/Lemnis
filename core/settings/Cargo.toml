@@ -1,0 +1,10 @@
+[package]
+name = "lemnis-settings"
+description = "What the user chose, in one file that Lemnis and its apps read, write and watch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+libc = "0.2"

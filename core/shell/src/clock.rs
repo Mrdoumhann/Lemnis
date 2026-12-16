@@ -21,13 +21,17 @@ pub fn stamp() -> String {
     )
 }
 
-/// The time and the date: "14:32", "16 Dec".
-pub fn now() -> (String, String) {
+/// The time and the date: "14:32", "16 Dec"; or "2:32", as a half of the day.
+pub fn now(half: bool) -> (String, String) {
     const MONTHS: [&str; 12] =
         ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let t = local();
     let month = MONTHS.get(t.tm_mon as usize).unwrap_or(&"");
-    (format!("{:02}:{:02}", t.tm_hour, t.tm_min), format!("{} {month}", t.tm_mday))
+    let time = match half {
+        true => format!("{}:{:02}", (t.tm_hour + 11) % 12 + 1, t.tm_min),
+        false => format!("{:02}:{:02}", t.tm_hour, t.tm_min),
+    };
+    (time, format!("{} {month}", t.tm_mday))
 }
 
 /// Until it is another minute.

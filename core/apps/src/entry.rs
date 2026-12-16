@@ -17,9 +17,15 @@ pub struct Entry {
     pub icon: String,
     /// The program and what it is told.
     pub command: Vec<String>,
+    /// The same, with marks where the files go that it is to open.
+    open: Vec<String>,
+    /// Of files it opens.
+    pub kinds: Vec<String>,
     pub folder: Option<PathBuf>,
     /// It has to be in a terminal.
     pub terminal: bool,
+    /// For a terminal: what comes before the program it is to run.
+    pub run_with: String,
     pub window_class: String,
     pub categories: Vec<String>,
     /// More it may be searched by.
@@ -45,7 +51,8 @@ impl Entry {
         }
         let name = group.local("Name", &places.language)?;
         let icon = group.local("Icon", &places.language).unwrap_or_default();
-        let command = command(&unescape(group.get("Exec")?), &name, &icon, file);
+        let open = command(&unescape(group.get("Exec")?), &name, &icon, file);
+        let command = with(&open, &[]);
         if command.is_empty() {
             return None;
         }
@@ -61,12 +68,26 @@ impl Entry {
             name,
             icon,
             command,
+            open,
+            kinds: list("MimeType"),
             folder: group.get("Path").map(|p| PathBuf::from(unescape(p))).filter(|p| p.is_absolute()),
             terminal: is("Terminal"),
+            run_with: (["TerminalArgExec", "X-TerminalArgExec"].iter().find_map(|k| group.get(k)))
+                .map_or_else(|| "-e".into(), unescape),
             window_class: group.get("StartupWMClass").map(unescape).unwrap_or_default(),
             categories: list("Categories"),
             words,
         })
+    }
+
+    /// What is started to open some files.
+    pub fn to_open(&self, files: &[&Path]) -> Vec<String> {
+        let mut words = with(&self.open, files);
+        // It says nothing of files: they may still be what it wants.
+        if !self.open.iter().any(|w| w.contains([ONE, ALL, LINK, LINKS])) {
+            words.extend(files.iter().map(|f| f.to_string_lossy().into()));
+        }
+        words
     }
 
     /// The program it starts, without its folder.
@@ -163,7 +184,42 @@ fn exists(program: &str, places: &Places) -> bool {
     }
 }
 
-/// The words of an Exec line, without those for files: none is opened.
+// Where files go, in the words of a command: no text has these letters.
+const ONE: char = '\u{f0001}';
+const ALL: char = '\u{f0002}';
+const LINK: char = '\u{f0003}';
+const LINKS: char = '\u{f0004}';
+
+fn link(file: &Path) -> String {
+    let plain = |b: &u8| b.is_ascii_alphanumeric() || b"/-_.~".contains(b);
+    let letters = file.to_str().unwrap_or_default().as_bytes().iter();
+    let path: String = letters.map(|b| if plain(b) { (*b as char).into() } else { format!("%{b:02X}") }).collect();
+    format!("file://{path}")
+}
+
+/// The words of a command with files in their places; a word that was only a
+/// place for one is gone when there is none.
+fn with(words: &[String], files: &[&Path]) -> Vec<String> {
+    let name = |f: &&Path| f.to_string_lossy().into_owned();
+    let mut out = Vec::new();
+    for word in words {
+        let mut letters = word.chars();
+        match (letters.next(), letters.next()) {
+            (Some(ALL), None) => out.extend(files.iter().map(name)),
+            (Some(LINKS), None) => out.extend(files.iter().map(|f| link(f))),
+            (Some(ONE), None) => out.extend(files.first().map(name)),
+            (Some(LINK), None) => out.extend(files.first().map(|f| link(f))),
+            _ => {
+                let one = files.first().map(name).unwrap_or_default();
+                let link = files.first().map(|f| link(f)).unwrap_or_default();
+                out.push(word.replace([ONE, ALL], &one).replace([LINK, LINKS], &link));
+            }
+        }
+    }
+    out
+}
+
+/// The words of an Exec line, with marks where files go.
 fn command(line: &str, name: &str, icon: &str, file: &Path) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     let mut word = String::new();
@@ -207,6 +263,15 @@ fn command(line: &str, name: &str, icon: &str, file: &Path) -> Vec<String> {
                         end(&mut word, &mut begun);
                     }
                 }
+                Some(c @ ('f' | 'F' | 'u' | 'U')) => {
+                    word.push(match c {
+                        'f' => ONE,
+                        'F' => ALL,
+                        'u' => LINK,
+                        _ => LINKS,
+                    });
+                    begun = true;
+                }
                 _ => {}
             },
             c => {
@@ -248,6 +313,18 @@ mod tests {
         assert_eq!(words(r#"sh -c "echo \\"hi\\" \\$HOME""#), ["sh", "-c", "echo \"hi\" $HOME"]);
         assert_eq!(words("app %k"), ["app", "/a/x.desktop"]);
         assert!(words("%U").is_empty());
+    }
+
+    #[test]
+    fn files_are_handed_over() {
+        let open = |exec: &str| {
+            let entry = read(&format!("Name=A\nExec={exec}")).unwrap();
+            entry.to_open(&[Path::new("/a b"), Path::new("/c")]).join("|")
+        };
+        assert_eq!(open("app -x"), "app|-x|/a b|/c");
+        assert_eq!(open("app %U"), "app|file:///a%20b|file:///c");
+        assert_eq!(open("app --file=%f -x"), "app|--file=/a b|-x");
+        assert_eq!(open("app %F -x"), "app|/a b|/c|-x");
     }
 
     #[test]

@@ -105,6 +105,10 @@ fn describe(state: &mut Lemnis) -> Value {
     let locked = state.lock.as_ref().map(|l| l.describe());
     #[cfg(not(feature = "screen"))]
     let locked = Value::Null;
+    #[cfg(feature = "screen")]
+    let asked = state.asked.as_ref().map(|a| a.describe());
+    #[cfg(not(feature = "screen"))]
+    let asked = Value::Null;
     let (c, a, p) = (state.camera, state.area(), state.input.pointer);
     json!({
         "camera": {"x": c.x, "y": c.y, "zoom": c.zoom}, "moving": state.motion.busy(),
@@ -112,6 +116,6 @@ fn describe(state: &mut Lemnis) -> Value {
         "pointer": {"x": p.x, "y": p.y}, "theme": state.theme.name,
         "dock": state.describe_dock(), "shelf": state.describe_shelf(),
         "notices": state.describe_notices(), "level": state.describe_level(), "picking": state.picking(),
-        "locked": locked,
+        "locked": locked, "asked": asked, "menu": state.describe_menu(),
     })
 }

@@ -24,11 +24,13 @@ The window key is Alt in a window and Super on the screen itself
 | Wheel on the empty canvas, Alt + wheel anywhere | zoom |
 | Alt + drag, Alt + right drag | move, resize a window |
 | Alt + click | go to the window, at 100% |
-| Alt + Enter | terminal (`LEMNIS_TERMINAL`, else Alacritty) |
+| Alt + Enter | terminal (the one chosen in the settings, or `LEMNIS_TERMINAL`) |
 | Alt + 0, Alt + 1 | show all, the window in use at 100% |
 | Alt + arrows, Alt + Tab | the next window that way, the one longest unused |
 | Alt + F, Alt + Q | fill the screen and back, close |
 | Alt + T | the next theme |
+| Alt + V | what was copied: a press puts it back in the clipboard |
+| Alt + Esc | the computer: lock, sleep, log out, restart, shut down (not in a window) |
 | Super + L | lock the screen (not in a window) |
 | the keys for the sound | louder, quieter, silent, and the microphone off and on |
 | Print | a picture of the screen; with Alt, of the window in use; with Shift, of what you draw around or the window you click |
@@ -43,8 +45,28 @@ there and on the shelf. A window with the whole screen covers the dock.
 
 Beside the clock are the sound (a press silences it, the wheel turns it up and
 down, the right button opens the mixer if there is one), the network (a press
-opens `nmtui`) and, when notifications were missed, a bell: a press shows them,
-the right button forgets them.
+opens the settings there), the computer (lock, sleep, log out, restart, shut
+down) and, when notifications were missed, a bell: a press shows them, the right
+button forgets them.
+
+## Its own apps
+One small program, `lemnis-own`, drawn like the rest of Lemnis and in its theme:
+
+- **Settings**: the theme and the clock, the size of everything, the mouse, the
+  keyboard, the sound, the network, which app opens what, and the keys.
+- **Files**: folders and the trash, disks that are plugged in. Typing searches
+  the folder, the right button has the rest. Files are copied, cut and dragged
+  to and from other apps; nothing is ever written over.
+- **Pictures**: a press on one in Files, the arrows for the others, the wheel to
+  come nearer.
+
+They are on the shelf in Lemnis only. Which app opens what is kept in
+`~/.config/lemnis-mimeapps.list`, so that other desktops keep theirs.
+
+## Apps that speak X11
+Steam, many games and older apps do. They open like any other where
+`xwayland-satellite` is installed, which is started by the first of them. A game
+may hold the mouse; Super, which opens the shelf, gets it back.
 
 ## The lock
 Super + L, `loginctl lock-session` and the computer's going to sleep lock the
@@ -64,17 +86,41 @@ has them.
 Pictures of the screen go to the folder for pictures, under Screenshots, and to
 the clipboard. The sound is PipeWire's, through `wpctl`.
 
+What was copied stays when its app is closed, and the last 40 of it are in a
+list, until Lemnis ends. What a password manager copies is not kept.
+
+When a program needs the system's password (polkit), Lemnis asks for it; nothing
+else hears the keys then.
+
 ## Settings
-`~/.config/lemnis/settings`, read at the start, lines of `name = value`. So far
-there are `dock`, the apps kept in it by the names of their desktop files, with
-commas between, and `theme`: 16-bit, 16-bit night, 8-bit, Super, Handheld, Night, Paper or
-Nineties.
+All in one file, `~/.config/lemnis/settings`, lines of `name = value`. A change
+is seen as soon as it is written, by the Settings or by hand.
+
+| | |
+|---|---|
+| `theme` | 16-bit, 16-bit night, 8-bit, Super, Handheld, Night, Paper, Nineties |
+| `dock` | the apps kept in it, by the names of their desktop files, with commas between |
+| `scale` | how large everything is: 1, 1.5, 2 |
+| `clock` | 24 or 12 |
+| `window-key` | super or alt |
+| `terminal` | the name of its desktop file |
+| `keyboard`, `keyboard-options` | as `tr`, `us+intl`, or `tr,us`; options as XKB calls them |
+| `repeat-delay`, `repeat-rate` | milliseconds, and letters a second |
+| `pointer-theme`, `pointer-size` | |
+| `pointer-speed`, `pointer-even` | -1 to 1; `yes`: the same however fast the hand |
+| `left-handed`, `natural-wheel`, `natural-touchpad`, `tap` | yes or no |
+| `monitor` | which one, as `DP-1` |
+
+On the login screen's Lemnis, the first time, the mouse, the pointer, the clock
+and the dock begin as they are on GNOME. GNOME's settings are only read.
 
 ## On the login screen
 `core/install.sh`, on Arch or CachyOS: makes a package and installs it; Lemnis is
 then beside GNOME under the wheel of the login screen. After a change, again.
 `sudo pacman -R lemnis` takes it away. `core/vm/login.py` tries the same on a
 virtual Arch with today's packages. The log: `journalctl --user -t lemnis`.
+
+What the user has start at login starts here too.
 
 When it ends, the apps are asked to close first. One that stays open, with a
 question perhaps, keeps Lemnis open; the keys pressed twice end it all the same.
@@ -95,10 +141,12 @@ card has one monitor and no 3D, so real drivers are not tried there.
 - `pixels/`: what the desktop is drawn with: a pixel font with Turkish and
   Western European letters, symbols, title bars and themes, as tables and rules,
   no picture files. One Lemnis pixel is 2×2 units of the canvas. Titles the font
-  cannot write are in an ordinary one (`shell/src/words.rs`). `design/` is the
+  cannot write are in an ordinary one (`words/`). `design/` is the
   draft it comes from: open `design/index.html`.
 - `apps/`: the apps there are, from their desktop files: names, search, how they
   are started, and their own icons made into ones of 32 pixels in few colours.
+- `settings/`: the one file of settings, for all that read or change it.
+- `own/`: its own apps, ordinary Wayland programs.
 - `shell/`: the compositor, on [Smithay](https://github.com/Smithay/smithay)
   (MIT). Windows and the pointer are in canvas coordinates throughout; only
   drawing knows the camera.
@@ -107,6 +155,5 @@ card has one monitor and no 3D, so real drivers are not tried there.
   answered in JSON.
 
 ## Not there yet
-Several monitors, X11 apps, the keys for the brightness, locking by itself
-after a while, a list of networks, screen sharing, touch, input
-methods, tabs pulled out of browsers, HDR.
+Several monitors, the keys for the brightness, notes, screen sharing, signs of
+apps that stay open without a window, touch, input methods, tabs pulled out of browsers, HDR.

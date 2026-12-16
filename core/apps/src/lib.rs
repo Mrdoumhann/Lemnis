@@ -3,6 +3,7 @@
 
 mod entry;
 mod icons;
+mod open;
 mod search;
 
 use std::{
@@ -12,6 +13,8 @@ use std::{
     path::{Path, PathBuf},
     time::SystemTime,
 };
+
+pub use open::{choose, kinds, openers};
 
 use lemnis_pixels::{icon, shelf, Colour, Image};
 
@@ -139,19 +142,27 @@ pub fn search(apps: &[App], words: &str) -> Vec<usize> {
 
 /// The app the user opens a kind of file with; else the first of a category.
 pub fn usual(apps: &[App], places: &Places, kind: &str, category: &str) -> Option<usize> {
-    let lists = places.data.iter().map(|d| d.join("applications")).map(|d| d.join("mimeapps.list"));
-    let chosen = std::iter::once(places.config.join("mimeapps.list")).chain(lists).find_map(|file| {
-        let text = fs::read_to_string(file).ok()?;
-        let lines = text.lines().skip_while(|l| l.trim() != "[Default Applications]").skip(1);
-        let mut lines = lines.take_while(|l| !l.starts_with('['));
-        let ids = lines.find_map(|l| l.split_once('=').filter(|(k, _)| k.trim() == kind))?.1;
-        ids.split(';').find_map(|id| {
-            let id = id.trim().strip_suffix(".desktop")?;
-            apps.iter().position(|a| a.entry.id == id)
-        })
-    });
     let of = |a: &App| !a.entry.terminal && a.entry.categories.iter().any(|c| c == category);
-    chosen.or_else(|| apps.iter().position(of))
+    open::chosen(apps, places, kind).or_else(|| apps.iter().position(of))
+}
+
+/// How a terminal is opened, and how it is told to run something: the one that
+/// was chosen, by its id, or the one all programs open.
+pub fn terminal(apps: &[App], chosen: &str) -> (Vec<String>, Vec<String>) {
+    let by_name = |name: String| (vec![name.clone()], vec![name, "-e".into()]);
+    if let Ok(given) = std::env::var("LEMNIS_TERMINAL") {
+        return by_name(given);
+    }
+    let chosen = apps.iter().position(|a| a.entry.id == chosen);
+    let usual = || usual(apps, &Places::from_env(), "x-scheme-handler/terminal", "TerminalEmulator");
+    match chosen.or_else(usual).map(|i| &apps[i].entry) {
+        Some(e) => {
+            let mut run = vec![e.command.first().cloned().unwrap_or_default()];
+            run.extend(Some(e.run_with.clone()).filter(|w| !w.is_empty()));
+            (e.command.clone(), run)
+        }
+        None => by_name("alacritty".into()),
+    }
 }
 
 /// The app a window is of, by what it calls itself.

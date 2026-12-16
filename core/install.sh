@@ -9,7 +9,8 @@ cd "$(dirname "$0")/session"
 out=$(realpath ..)/target/package
 mkdir -p "$out"
 export LEMNIS_BUILD=$(date +%Y%m%d%H%M%S) PKGDEST=$out BUILDDIR=$out/build PKGEXT=.pkg.tar.zst
-makepkg --force --clean
+# What it needs to run is pacman's to bring, with the package.
+makepkg --force --clean --nodeps
 package=$(ls -t "$out"/lemnis-*.pkg.tar.zst | head -1)
 # The five latest are enough.
 ls -t "$out"/lemnis-*.pkg.tar.zst | tail -n +6 | xargs -r rm

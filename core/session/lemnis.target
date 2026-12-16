@@ -1,5 +1,5 @@
 [Unit]
 Description=Lemnis is on the screen
 BindsTo=graphical-session.target
-Wants=graphical-session-pre.target
+Wants=graphical-session-pre.target xdg-desktop-autostart.target
 After=graphical-session-pre.target

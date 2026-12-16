@@ -195,6 +195,7 @@ impl Lemnis {
     fn kept(&mut self, done: Result<(PathBuf, Copied), String>) {
         let (title, body, file) = match done {
             Ok((file, png)) => {
+                self.clips.keep(true, png.clone());
                 set_data_device_selection::<Self>(&self.display, &self.seat, vec!["image/png".into()], png);
                 ("Screenshot saved", "Copied to the clipboard too.\nClick to open it.".into(), Some(file))
             }

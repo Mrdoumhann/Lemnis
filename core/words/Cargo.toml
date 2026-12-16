@@ -1,0 +1,11 @@
+[package]
+name = "lemnis-words"
+description = "Words in the computer's own fonts, for what the pixel font cannot write"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+cosmic-text = "0.19"
+lemnis-pixels = { path = "../pixels" }

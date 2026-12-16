@@ -1,10 +1,12 @@
 //! What Lemnis is drawn with. All of it is in Lemnis pixels, each a few of the
 //! screen's, and made by rules and small tables: there are no picture files.
 
+pub mod ask;
 pub mod bar;
 pub mod dock;
 pub mod font;
 pub mod icon;
+pub mod list;
 pub mod lock;
 pub mod notice;
 pub mod shelf;

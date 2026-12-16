@@ -5,17 +5,21 @@
 //!   lemnis [command [argument ...]]     what to open first
 
 #[cfg(feature = "screen")]
+mod agent;
+#[cfg(feature = "screen")]
 mod auth;
 mod backend;
 mod bar;
 #[cfg(feature = "screen")]
 mod bus;
+mod clips;
 mod clock;
 mod control;
 mod ending;
 mod input;
 #[cfg(feature = "screen")]
 mod lock;
+mod menu;
 mod notices;
 mod picture;
 mod protocols;
@@ -30,7 +34,7 @@ mod state;
 mod system;
 mod ui;
 mod windowed;
-mod words;
+mod x11;
 
 use smithay::reexports::{calloop::EventLoop, wayland_server::Display};
 
@@ -56,14 +60,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut state = start(&event_loop, display)?;
     control::listen(&event_loop.handle(), &state.socket)?;
     ending::listen(&event_loop.handle())?;
+    settings::listen(&mut state)?;
     ui::listen(&mut state)?;
     sound::listen(&mut state)?;
     shot::listen(&mut state)?;
+    x11::listen(&mut state)?;
+    clips::listen(&mut state)?;
     // In a window, the desktop around has what apps say.
     #[cfg(feature = "screen")]
     if !state.backend.windowed() {
         bus::listen(&mut state)?;
         system::listen(&mut state)?;
+        agent::listen(&mut state)?;
     }
     tracing::info!(socket = ?state.socket, "ready");
 
@@ -72,5 +80,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         state.spawn(&command, None);
     }
     event_loop.run(None, &mut state, |state| state.after_events())?;
+    #[cfg(feature = "screen")]
+    if let Some(what) = state.then {
+        menu::system(what);
+    }
     Ok(())
 }

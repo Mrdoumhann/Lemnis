@@ -6,7 +6,8 @@ use smithay::{
         renderer::{utils::on_commit_buffer_handler, ImportDma},
     },
     delegate_compositor, delegate_cursor_shape, delegate_data_device, delegate_dmabuf,
-    delegate_fractional_scale, delegate_output, delegate_primary_selection, delegate_seat,
+    delegate_fractional_scale, delegate_output, delegate_pointer_constraints,
+    delegate_primary_selection, delegate_relative_pointer, delegate_seat,
     delegate_shm, delegate_single_pixel_buffer, delegate_viewporter, delegate_xdg_activation,
     delegate_xdg_decoration, delegate_xdg_shell,
     desktop::{
@@ -14,7 +15,7 @@ use smithay::{
         PopupPointerGrab, PopupUngrabStrategy, Window,
     },
     input::{
-        pointer::{CursorImageStatus, Focus},
+        pointer::{CursorImageStatus, Focus, PointerHandle},
         Seat, SeatHandler, SeatState,
     },
     reexports::{
@@ -29,7 +30,7 @@ use smithay::{
             Client, Resource,
         },
     },
-    utils::{Rectangle, Serial},
+    utils::{Logical, Point, Rectangle, Serial},
     wayland::{
         buffer::BufferHandler,
         compositor::{
@@ -39,6 +40,7 @@ use smithay::{
         dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         fractional_scale::{with_fractional_scale, FractionalScaleHandler},
         output::OutputHandler,
+        pointer_constraints::PointerConstraintsHandler,
         selection::{
             data_device::{
                 set_data_device_focus, ClientDndGrabHandler, DataDeviceHandler, DataDeviceState,
@@ -47,7 +49,7 @@ use smithay::{
             primary_selection::{
                 set_primary_focus, PrimarySelectionHandler, PrimarySelectionState,
             },
-            SelectionHandler, SelectionTarget,
+            SelectionHandler, SelectionSource, SelectionTarget,
         },
         shell::xdg::{
             decoration::XdgDecorationHandler, PopupSurface, PositionerState, ToplevelSurface,
@@ -376,9 +378,31 @@ impl SeatHandler for Lemnis {
 
 impl TabletSeatHandler for Lemnis {}
 
+/// Games hold the pointer, to look around with it.
+impl PointerConstraintsHandler for Lemnis {
+    fn new_constraint(&mut self, _: &WlSurface, _: &PointerHandle<Self>) {
+        self.refresh_pointer();
+    }
+
+    fn cursor_position_hint(
+        &mut self,
+        surface: &WlSurface,
+        _: &PointerHandle<Self>,
+        location: Point<f64, Logical>,
+    ) {
+        self.place_held_pointer(surface, location);
+    }
+}
+
 impl SelectionHandler for Lemnis {
-    /// A picture of the screen, the only thing Lemnis itself copies.
+    /// What was copied before, or a picture of the screen.
     type SelectionUserData = std::sync::Arc<Vec<u8>>;
+
+    fn new_selection(&mut self, target: SelectionTarget, source: Option<SelectionSource>, _: Seat<Self>) {
+        if target == SelectionTarget::Clipboard {
+            self.copied(source.map(|s| s.mime_types()));
+        }
+    }
 
     fn send_selection(
         &mut self,
@@ -429,5 +453,7 @@ delegate_xdg_decoration!(Lemnis);
 delegate_xdg_activation!(Lemnis);
 delegate_seat!(Lemnis);
 delegate_cursor_shape!(Lemnis);
+delegate_pointer_constraints!(Lemnis);
+delegate_relative_pointer!(Lemnis);
 delegate_data_device!(Lemnis);
 delegate_primary_selection!(Lemnis);

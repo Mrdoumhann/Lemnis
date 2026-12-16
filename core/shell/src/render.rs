@@ -5,6 +5,7 @@ use std::{collections::HashMap, sync::Mutex};
 
 use lemnis_canvas::camera::grid_spacing;
 use lemnis_pixels::{mix, theme::{Ground, Mark}, Colour, UNIT};
+use lemnis_words::Words;
 use smithay::{
     backend::allocator::Fourcc,
     backend::renderer::{
@@ -32,7 +33,7 @@ use crate::{
     bar::{self, Bar, Look, Part},
     picture::{self, Crisp},
     state::{Lemnis, Placed},
-    words::Words,
+
 };
 
 smithay::backend::renderer::element::render_elements! {
@@ -123,8 +124,8 @@ struct Pointer {
 
 /// The pointer's picture from the theme (XCURSOR_THEME), for a size in pixels.
 /// One that moves is still for now.
-fn from_theme(icon: CursorIcon, size: f64) -> Option<Pointer> {
-    let names = std::env::var("XCURSOR_THEME").into_iter();
+fn from_theme(icon: CursorIcon, chosen: Option<String>, size: f64) -> Option<Pointer> {
+    let names = chosen.into_iter().chain(std::env::var("XCURSOR_THEME"));
     let path = names.chain(["default".into(), "Adwaita".into()]).find_map(|theme| {
         let theme = xcursor::CursorTheme::load(&theme);
         let names = std::iter::once(icon.name()).chain(icon.alt_names().iter().copied());
@@ -297,12 +298,28 @@ impl View<'_> {
 impl Lemnis {
     /// Draw all in another theme, and keep it for the next time.
     pub fn wear(&mut self, theme: &'static lemnis_pixels::Theme) {
-        self.theme = theme;
-        self.refit();
-        self.dirty = true;
+        self.put_on(theme);
         if let Err(e) = crate::settings::keep("theme", theme.name) {
             tracing::warn!("the theme is not kept: {e}");
         }
+    }
+
+    pub fn put_on(&mut self, theme: &'static lemnis_pixels::Theme) {
+        self.theme = theme;
+        self.refit();
+        self.dirty = true;
+    }
+
+    /// The theme of the pointer and its size, if they were chosen.
+    pub fn pointer_look(&self) -> Option<(String, i32)> {
+        let theme = self.settings.chosen("pointer-theme").filter(|t| !t.is_empty())?;
+        Some((theme, self.settings.number("pointer-size", 8.0, 128.0) as i32))
+    }
+
+    /// They look otherwise now.
+    pub fn forget_pointers(&mut self) {
+        self.scene.pointers.clear();
+        self.dirty = true;
     }
 
     fn update_grid(&mut self) {
@@ -389,8 +406,9 @@ impl Lemnis {
 
         let named = match self.cursor {
             CursorImageStatus::Named(icon) if !self.backend.windowed() => {
-                let size = 24.0 * self.scale();
-                let found = self.scene.pointers.entry(icon).or_insert_with(|| from_theme(icon, size));
+                let size = self.settings.number("pointer-size", 8.0, 128.0) * self.scale();
+                let chosen = self.settings.chosen("pointer-theme").filter(|t| !t.is_empty());
+                let found = self.scene.pointers.entry(icon).or_insert_with(|| from_theme(icon, chosen, size));
                 found.clone()
             }
             _ => None,
@@ -398,8 +416,16 @@ impl Lemnis {
 
         self.update_bars();
         self.update_ui();
-        let mut ui: Vec<Crisp> =
-            self.notices.drawn().flat_map(|d| d.elements(&self.scene.crisp)).collect();
+        let mut ui: Vec<Crisp> = Vec::new();
+        #[cfg(feature = "screen")]
+        if !self.locked() {
+            if let Err(e) = self.update_asked() {
+                tracing::warn!("what is asked is not drawn: {e}");
+            }
+            let asked = self.asked.as_ref().and_then(|a| a.drawn());
+            ui.extend(asked.into_iter().flat_map(|d| d.elements(&self.scene.crisp)));
+        }
+        ui.extend(self.notices.drawn().flat_map(|d| d.elements(&self.scene.crisp)));
         // Of these only the level when it is locked: see `shown_cards`.
         if !self.locked() {
             ui.extend(self.ui.elements(&self.scene.crisp));

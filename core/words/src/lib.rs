@@ -20,7 +20,6 @@ pub struct Line {
 impl Words {
     fn fonts(&mut self) -> &mut (FontSystem, SwashCache) {
         self.0.get_or_insert_with(|| {
-            let start = std::time::Instant::now();
             let mut fonts = FontSystem::new();
             let has = |name: &&str| {
                 let family = &[fontdb::Family::Name(name)];
@@ -29,7 +28,6 @@ impl Words {
             if let Some(name) = FONTS.iter().copied().find(has) {
                 fonts.db_mut().set_sans_serif_family(name);
             }
-            tracing::debug!(took = ?start.elapsed(), "the fonts are looked up");
             (fonts, SwashCache::new())
         })
     }

@@ -1,0 +1,21 @@
+[package]
+name = "lemnis-own"
+description = "The apps Lemnis brings: settings, files, pictures. Each a window like any other"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "lemnis-own"
+path = "src/main.rs"
+
+[dependencies]
+lemnis-apps = { path = "../apps" }
+lemnis-pixels = { path = "../pixels" }
+lemnis-settings = { path = "../settings" }
+lemnis-words = { path = "../words" }
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "webp"] }
+libc = "0.2"
+# The one winit has too.
+smithay-client-toolkit = "0.19.2"

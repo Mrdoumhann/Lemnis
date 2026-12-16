@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Lemnis on the screen itself, used in a virtual computer: core/vm/build.sh,
-then core/vm/test.py [use bars looks apps keys signs lock told crash]. Pictures of it go to
+then core/vm/test.py [use bars looks apps x11 lists own keys signs lock told crash]. Pictures of it go to
 core/target/vm."""
 from PIL import Image
 import base64, io, itertools, re, signal, sys, time
@@ -467,6 +467,381 @@ def apps():
     print(next((l for l in log.splitlines() if 'apps are read' in l), ''))
 
 
+def x11():
+    """An app of the older kind."""
+    until(pc.state, 30)
+    running = lambda: pc.run('pgrep -x Xwayland; true').strip()
+    check('nothing runs for X11 apps until there is one', not running())
+    pc.run('echo typed in X11 > /home/tester/old.txt')
+    pc.start('env', 'DISPLAY=:0', 'GDK_BACKEND=x11', 'GSK_RENDERER=cairo', 'gnome-text-editor', '--standalone', '/home/tester/old.txt')
+    window = lambda: next((w for w in pc.state()['windows'] if w['width'] > 0), None)
+    check('one opens', bool(until(window, 40)), pc.run('tail -5 /tmp/lemnis.log'))
+    check('by X11', bool(running()))
+    s = pc.rested()
+    time.sleep(2)
+    print(window(), flush=True)
+    pc.shot('x11')
+    w = window()
+    pc.to(int(w['x'] - s['camera']['x']) + 300, int(w['y'] - s['camera']['y']) + 250)
+    pc.click()
+    for k in 'abc':
+        pc.keys(k)
+    pc.keys('ctrl', 's')
+    time.sleep(0.5)
+    check('it has the mouse and the keyboard', bool(until(lambda: 'abc' in pc.run('cat /home/tester/old.txt; echo'), 5)), pc.run('cat /home/tester/old.txt; echo'))
+    pc.click('right')
+    time.sleep(1)
+    pc.shot('x11-menu')
+    pc.keys('esc')
+    size = window()['width']
+    pc.keys('meta_l', 'f')
+    check('it fills the screen', bool(until(lambda: window()['width'] > size, 5)), window())
+    pc.rested()
+    time.sleep(1)
+    pc.shot('x11-filled')
+    pc.keys('meta_l', 'q')
+    check('and closes', bool(until(lambda: not window(), 8)))
+    pc.run('pkill -x Xwayland; pkill -f xwayland-satellite; true')
+    time.sleep(2.5)
+    pc.start('env', 'DISPLAY=:0', 'GDK_BACKEND=x11', 'GSK_RENDERER=cairo', 'gnome-text-editor', '--standalone')
+    check('also after what was between them failed', bool(until(window, 40)))
+    no_errors()
+
+
+def lists():
+    """What was copied, passwords for the system, and what to do with the computer."""
+    until(pc.state, 30)
+    menu = lambda: pc.state()['menu']
+    asked = lambda: pc.state()['asked']
+    texts = lambda: [r['text'] for r in menu()['rows']]
+    pc.keys('meta_l', 'v')
+    check('nothing was copied yet', bool(until(menu, 3)) and menu()['count'] == 0)
+    pc.keys('esc')
+    check('Esc closes the list', menu() is None)
+    pc.start('gnome-text-editor', '--standalone')
+    until(lambda: pc.state()['windows'], 20)
+    pc.rested()
+    time.sleep(1)
+    for word in ('abc', 'xyz'):
+        for k in word:
+            pc.keys(k)
+        pc.keys('ctrl', 'a')
+        pc.keys('ctrl', 'c')
+        time.sleep(0.4)
+        pc.keys('delete')
+    pc.keys('meta_l', 'v')
+    until(menu, 3)
+    check('what was copied is there, the last first', texts() == ['xyz', 'abc'], menu())
+    time.sleep(0.3)
+    pc.shot('copied')
+    pc.keys('down')
+    pc.keys('ret')
+    time.sleep(0.2)
+    pc.keys('ctrl', 'v')
+    time.sleep(0.3)
+    pc.keys('ctrl', 'a')
+    pc.keys('ctrl', 'x')
+    time.sleep(0.4)
+    pc.keys('meta_l', 'v')
+    check('one is copied again', bool(until(menu, 3)) and texts() == ['abc', 'xyz'], menu())
+    pc.keys('esc')
+    pc.run('pkill -f gnome-text-editor; true')
+    until(lambda: not pc.state()['windows'], 8)
+    time.sleep(0.8)
+    put('#!/bin/bash\nread x; echo "$x" > /tmp/pasted; pkexec id -u > /tmp/who 2>&1; echo "ended $?" >> /tmp/who\n', '/usr/local/bin/w', 755)
+    pc.keys('meta_l', 'ret')
+    until(lambda: pc.state()['windows'], 10)
+    pc.rested()
+    time.sleep(1)
+    def pkexec():
+        pc.run('rm -f /tmp/who; true')
+        pc.keys('w')
+        pc.keys('ret')
+        time.sleep(0.4)
+    pkexec()
+    pc.keys('ctrl', 'shift', 'v')
+    time.sleep(0.2)
+    pc.keys('ret')
+    check('it can be pasted when its app is closed', bool(until(lambda: pc.run('cat /tmp/pasted 2>&1').strip() == 'abc', 4)), pc.run('cat /tmp/pasted 2>&1'))
+
+    pc.run('root:echo root:rr | chpasswd')
+    who = lambda: pc.run('cat /tmp/who 2>&1; echo').split()
+    check('a password for the system is asked for', bool(until(asked, 15)), pc.run('tail -4 /tmp/lemnis.log'))
+    print(asked(), flush=True)
+    time.sleep(0.3)
+    pc.shot('asked')
+    for k in 'no':
+        pc.keys(k)
+    time.sleep(0.2)
+    pc.shot('asked-typed')
+    pc.keys('ret')
+    check('a wrong one is said to be', bool(until(lambda: asked() and asked()['wrong'], 12)), asked())
+    pc.shot('asked-wrong')
+    pc.keys('r')
+    pc.keys('r')
+    pc.keys('ret')
+    check('the right one does', bool(until(lambda: who()[:1] == ['0'], 12)) and asked() is None, (who(), asked()))
+    pkexec()
+    pc.keys('ret')
+    until(asked, 15)
+    pc.keys('meta_l', 'l')
+    time.sleep(0.4)
+    check('locked, it is not seen', pc.state()['locked'] is not None)
+    pc.shot('asked-locked')
+    pc.keys('ret')
+    until(lambda: pc.state()['locked'] is None, 8)
+    check('and waits', bool(asked()))
+    pc.keys('esc')
+    check('Esc is a no', bool(until(lambda: 'ended' in who(), 8)) and who()[-1] in ('126', '127') and asked() is None, who())
+
+    sign = pc.state()['dock']['signs']['computer']['at']
+    for name in pc.ask('theme'):
+        pc.ask(f'theme {name}')
+        pc.to(*sign)
+        pc.click()
+        until(menu, 3)
+        time.sleep(0.3)
+        pc.shot('computer-' + name.replace(' ', '-'))
+        pc.click()
+        time.sleep(0.2)
+    check('the sign opens and closes the list', menu() is None)
+    pc.ask('theme 16-bit')
+    pc.keys('meta_l', 'esc')
+    check('so does Super+Esc', bool(until(menu, 3)) and texts()[-1] == 'Shut down', menu())
+    pc.to(*menu()['rows'][0]['at'])
+    pc.click()
+    check('Lock locks', bool(until(lambda: pc.state()['locked'], 3)))
+    pc.keys('ret')
+    until(lambda: pc.state()['locked'] is None, 8)
+    no_errors()
+    pc.keys('meta_l', 'esc')
+    until(menu, 3)
+    pc.keys('end')
+    pc.keys('ret')
+    check('Shut down does', bool(until(lambda: pc.qemu.poll() is not None, 40)))
+
+
+STATUS_SOUND = '''#!/bin/bash
+echo "$*" >> /tmp/wpctl
+[ "$1" = status ] && cat << 'E'
+PipeWire 'pipewire-0' [1.6.0]
+Audio
+ ├─ Devices:
+ │      42. Built-in Audio                      [alsa]
+ ├─ Sinks:
+ │  *   52. Speakers                            [vol: 0.40]
+ │      53. Monitor, by HDMI                    [vol: 1.00 MUTED]
+ ├─ Sources:
+ │  *   54. Microphone                          [vol: 0.75]
+ └─ Streams:
+Video
+E
+true
+'''
+FAKE_NETWORK = '''#!/bin/bash
+case "$*" in
+*TYPE,STATE*) printf 'wifi:connected:Home\\nloopback:connected:lo\\n';;
+'radio wifi') echo enabled;;
+*TYPE,NAME*) echo 802-11-wireless:Home;;
+*list*) printf '*:80:WPA2:Home\\n :55:WPA2:Café\\\\: 5\\n :30::Open air\\n';;
+*connect*) echo "$*" > /tmp/nmcli.join; read -r p; echo "password $p" >> /tmp/nmcli.join;;
+esac
+'''
+
+
+def own():
+    """The apps Lemnis brings, and the settings it hears of as they change."""
+    until(pc.state, 30)
+    window = lambda app: next(w for w in pc.state()['windows'] if w['app'] == app)
+    setting = lambda: pc.run('cat ~/.config/lemnis/settings 2>/dev/null')
+
+    def to(app, x, y):
+        """A place in an app's window, in Lemnis pixels."""
+        s, w = pc.rested(), window(app)
+        zoom = s['camera']['zoom']
+        pc.to((w['x'] + 2 * x + 1 - s['camera']['x']) * zoom, (w['y'] + 32 + 2 * y + 1 - s['camera']['y']) * zoom)
+        time.sleep(0.15)
+
+    def press(app, x, y, button='left'):
+        to(app, x, y)
+        pc.click(button)
+        time.sleep(0.4)
+
+    def right(app, x, y):
+        press(app, x, y, 'right')
+
+    # ---- settings ----
+    pc.start('env', 'PATH=$HOME/own:$PATH', 'lemnis-own', 'settings')
+    check('the settings open', bool(until(lambda: window('lemnis-settings'), 10)))
+    pc.rested()
+    for i, name in enumerate(('look', 'screen', 'mouse', 'keyboard', 'sound', 'network', 'apps', 'keys')):
+        press('lemnis-settings', 30, 18 + 22 * i)
+        time.sleep(0.6)
+        pc.shot('settings-' + name)
+    press('lemnis-settings', 30, 18)
+    before = picture('before')
+    press('lemnis-settings', 92 + 14 + 120, 60)
+    check('a theme is chosen', 'theme = 16-bit night' in setting(), setting())
+    check('and seen at once', alike(before, picture('after')) > 0.3)
+    press('lemnis-settings', 30, 40)
+    wide = window('lemnis-settings')['width']
+    press('lemnis-settings', 92 + 14 + 70, 38)
+    check('larger', 'scale = 1.25' in setting(), setting())
+    time.sleep(0.5)
+    pc.shot('settings-larger')
+    dark = picture('dark')
+    pc.run("sed -i 's/^scale.*/scale = 1/; s/^theme.*/theme = Paper/' ~/.config/lemnis/settings")
+    time.sleep(0.6)
+    check('written by hand, it is heard too', alike(dark, picture('paper')) > 0.3)
+    press('lemnis-settings', 30, 84)
+    for k in ('u', 's', 'a'):
+        pc.keys(k)
+    time.sleep(0.3)
+    pc.shot('settings-search')
+    pc.run("echo 'keyboard = us' >> ~/.config/lemnis/settings")
+    pc.start('foot', '-T', 'Typed', 'bash', '-c', '"read x; echo \\$x > /tmp/typed; sleep 999"')
+    until(lambda: next(w for w in pc.state()['windows'] if w['title'] == 'Typed'), 10)
+    pc.rested()
+    pc.keys('semicolon')
+    pc.keys('ret')
+    time.sleep(0.4)
+    check('another keyboard, at once', pc.run('cat /tmp/typed').strip() == ';', pc.run('cat /tmp/typed'))
+    pc.run('pkill foot')
+    pc.run("sed -i 's/^keyboard.*/keyboard = tr/; s/^theme.*/theme = 16-bit/' ~/.config/lemnis/settings")
+    pc.run('pkill lemnis-own')
+    until(lambda: not pc.state()['windows'])
+
+    # ---- the sound and the network ----
+    put(STATUS_SOUND, '/usr/local/bin/wpctl', 755)
+    put(FAKE_NETWORK, '/usr/local/bin/nmcli', 755)
+    pc.start('env', 'PATH=$HOME/own:$PATH', 'lemnis-own', 'settings', 'sound')
+    until(lambda: window('lemnis-settings'), 10)
+    pc.rested()
+    time.sleep(0.6)
+    pc.shot('settings-sound')
+    press('lemnis-settings', 92 + 14 + 180, 12 + 16 + 36 + 13)
+    time.sleep(0.5)
+    said = pc.run('cat /tmp/wpctl')
+    check('the slider sets the sound', 'set-volume 52 0.' in said)
+    press('lemnis-settings', 160, 12 + 16 + 18 + 9)
+    time.sleep(0.3)
+    check('another device is used', 'set-default 53' in pc.run('cat /tmp/wpctl'))
+    press('lemnis-settings', 30, 18 + 22 * 5)
+    time.sleep(0.8)
+    pc.shot('settings-network')
+    press('lemnis-settings', 160, 90 + 18 + 9)
+    for k in ('s', 'e', 'c', '1'):
+        pc.keys(k)
+    time.sleep(0.3)
+    pc.shot('settings-password')
+    pc.keys('ret')
+    time.sleep(0.8)
+    asked = pc.run('cat /tmp/nmcli.join')
+    check('a network is joined, its password among no words', asked.split('\n')[:2] ==
+          ['--ask --wait 30 device wifi connect Café: 5', 'password sec1'], asked)
+    pc.run('pkill lemnis-own')
+    until(lambda: not pc.state()['windows'])
+
+    # ---- files ----
+    png = io.BytesIO()
+    Image.linear_gradient('L').resize((900, 600)).convert('RGB').save(png, 'PNG')
+    pc.run('mkdir -p ~/Work/Inner ~/Other; cd ~/Work; echo one > one.txt; echo two > two.txt; echo x > .hid; '
+           f'echo {base64.b64encode(png.getvalue()).decode()} | base64 -d > a.png; cp a.png b.png')
+    files = lambda folder: pc.run(f'ls {folder}').split('\n')[:-1]
+    row = lambda i: 26 + 14 + 18 * i + 9
+    pc.start('env', 'PATH=$HOME/own:$PATH', 'lemnis-own', 'files', '/home/tester/Work')
+    check('the files open', bool(until(lambda: window('lemnis-files'), 10)))
+    pc.rested()
+    time.sleep(0.5)
+    pc.shot('files')
+    press('lemnis-files', 160, row(3))
+    pc.keys('ctrl', 'c')
+    press('lemnis-files', 160, row(0))
+    pc.keys('ret')
+    time.sleep(0.5)
+    check('a folder opens', window('lemnis-files')['title'] == 'Inner', window('lemnis-files')['title'])
+    pc.keys('ctrl', 'v')
+    check('copied', bool(until(lambda: files('~/Work/Inner') == ['one.txt'], 5)), files('~/Work/Inner'))
+    pc.keys('ctrl', 'v')
+    check('and not over the one there', bool(until(lambda: len(files('~/Work/Inner')) == 2, 5)), files('~/Work/Inner'))
+    pc.shot('files-copied')
+    pc.keys('ctrl', 'x')
+    pc.keys('alt', 'up')
+    time.sleep(0.5)
+    pc.keys('ctrl', 'v')
+    check('cut, it goes', bool(until(lambda: 'one (2).txt' in files('~/Work') and files('~/Work/Inner') == ['one.txt'], 5)),
+          files('~/Work'))
+    time.sleep(0.5)
+    pc.keys('f2')
+    pc.keys('ctrl', 'backspace')
+    for k in ('n', 'e', 'w', 'ret'):
+        pc.keys(k)
+    time.sleep(0.5)
+    check('given a name', 'new' in files('~/Work'), files('~/Work'))
+    pc.keys('delete')
+    check('thrown away', bool(until(lambda: 'new' not in files('~/Work'), 5)))
+    press('lemnis-files', 30, 12 + 17)
+    pc.shot('files-trash')
+    press('lemnis-files', 160, row(0))
+    right('lemnis-files', 160, row(0))
+    pc.shot('files-menu')
+    press('lemnis-files', 175, row(0) + 10)
+    check('and put back', bool(until(lambda: 'new' in files('~/Work'), 5)), files('~/Work'))
+    press('lemnis-files', 104 + 6 + 8, 12)
+    time.sleep(0.4)
+    s, w = pc.rested(), window('lemnis-files')
+    at = lambda x, y: (w['x'] + 2 * x - s['camera']['x'], w['y'] + 32 + 2 * y - s['camera']['y'])
+    names = files('~/Work')
+    pc.to(*at(160, row(4)))
+    pc.button(True)
+    for i in range(12):
+        pc.to(*at(160 + i, row(4) - i * (row(4) - row(0)) / 11))
+        time.sleep(0.03)
+    pc.shot('files-drag')
+    pc.button(False)
+    check('dragged into a folder', bool(until(lambda: len(files('~/Work')) == len(names) - 1, 5)), files('~/Work/Inner'))
+    pc.keys('a')
+    time.sleep(0.4)
+    pc.shot('files-search')
+    pc.keys('ret')
+    check('a picture opens', bool(until(lambda: window('lemnis-pictures'), 10)), pc.run('cat /tmp/app.log'))
+    pc.rested()
+    time.sleep(0.6)
+    pc.shot('pictures')
+    pc.keys('right')
+    time.sleep(0.5)
+    check('and the next one', window('lemnis-pictures')['title'] == 'b.png', window('lemnis-pictures')['title'])
+    pc.keys('1')
+    pc.keys('r')
+    to('lemnis-pictures', 200, 150)
+    for _ in range(4):
+        pc.click('wheel-up')
+    time.sleep(0.4)
+    pc.shot('pictures-near')
+    # Large ones, one after the other.
+    Image.effect_noise((6000, 4000), 60).convert('RGB').save(large := io.BytesIO(), 'JPEG', quality=70)
+    (OUT / 'share/large.jpg').write_bytes(large.getvalue())
+    pc.run('mkdir ~/Large; cp /opt/lemnis/large.jpg ~/Large/a.jpg; cp ~/Large/a.jpg ~/Large/b.jpg; pkill lemnis-own')
+    (OUT / 'share/large.jpg').unlink()
+    until(lambda: not pc.state()['windows'])
+    used = lambda what: int(pc.run(f"grep {what} /proc/$(pgrep -x lemnis-own | head -1)/status").split()[1]) // 1024
+    pc.start('env', 'PATH=$HOME/own:$PATH', 'lemnis-own', 'pictures', '/home/tester/Large/a.jpg')
+    until(lambda: window('lemnis-pictures'), 10)
+    time.sleep(3)
+    one = used('VmRSS')
+    pc.events({'type': 'key', 'data': {'down': True, 'key': {'type': 'qcode', 'data': 'right'}}})
+    time.sleep(3)
+    pc.events({'type': 'key', 'data': {'down': False, 'key': {'type': 'qcode', 'data': 'right'}}})
+    time.sleep(3)
+    check('large pictures, gone through fast, do not fill the memory', used('VmHWM') < 700,
+          f"one {one} MB, after {used('VmRSS')} MB, at most {used('VmHWM')} MB")
+    ticks = lambda: sum(map(int, pc.run("cat /proc/$(pgrep -x lemnis-own | head -1)/stat | cut -d' ' -f14,15").split()))
+    t = ticks()
+    time.sleep(5)
+    check('left alone, they do next to nothing', ticks() - t < 5, ticks() - t)
+    print('memory:', pc.run("grep -h Pss_Anon /proc/$(pgrep -x lemnis)/smaps_rollup; for p in $(pgrep lemnis-own); do tr '\\0' ' ' < /proc/$p/cmdline; grep -h Rss /proc/$p/smaps_rollup; done"))
+
+
 def tell(*arguments, **more):
     """An app's notice; the number it is given."""
     name, title, body, actions, hints, time_, old = (
@@ -854,7 +1229,10 @@ def lock():
     time.sleep(3)
     pc.keys('ret')
     time.sleep(2)
-    check('and opens as before', alike(open_, picture('sleep-after')) < 0.02, f"{alike(open_, picture('sleep-after')):.1%}")
+    # Where nothing that was told comes or goes, nor the dock.
+    windows = lambda p: p.crop((0, 140, 1600, 780))
+    changed = alike(windows(open_), windows(picture('sleep-after')))
+    check('and opens as before', changed < 0.01, f'{changed:.1%}')
     asleep = until(lambda: pc.qmp('query-status')['status'] == 'suspended', 25)
     if asleep:
         time.sleep(1)
@@ -905,7 +1283,7 @@ def signs():
     """What the dock says beside the clock."""
     until(pc.state, 30)
     until(lambda: pc.state()['dock']['apps'], 10)
-    signs = lambda: pc.state()['dock']['signs']
+    signs = lambda: {k: v for k, v in pc.state()['dock']['signs'].items() if k != 'computer'}
     check('what is not there has no sign', signs() == {}, signs())
     put(FAKE_SOUND, '/usr/local/bin/wpctl', 755)
     put(NETWORK, '/tmp/network.js')
@@ -1000,6 +1378,8 @@ def told():
 def crash():
     """The worst: it dies in the middle of drawing. The screen must be usable."""
     until(pc.state, 30)
+    # It answers a moment before it is seen.
+    time.sleep(2)
     here = picture('running')
     pc.run('pkill -KILL -x lemnis')
     time.sleep(2)
@@ -1011,8 +1391,8 @@ def crash():
     check('where one can write', pc.run('ls ~/x 2>&1').strip().endswith('/x') and 'No such' not in pc.run('ls ~/x 2>&1'))
 
 
-signal.alarm(900)
-chosen = [p for p in (use, bars, looks, apps, keys, signs, lock, told, crash) if p.__name__ in sys.argv[1:] or not sys.argv[1:]]
+signal.alarm(1200)
+chosen = [p for p in (use, bars, looks, apps, x11, lists, own, keys, signs, lock, told, crash) if p.__name__ in sys.argv[1:] or not sys.argv[1:]]
 for part in chosen:
     pc = Computer()
     try:

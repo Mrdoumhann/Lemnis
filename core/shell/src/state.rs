@@ -34,6 +34,8 @@ use smithay::{
         dmabuf::{DmabufGlobal, DmabufState},
         fractional_scale::FractionalScaleManagerState,
         output::OutputManagerState,
+        pointer_constraints::PointerConstraintsState,
+        relative_pointer::RelativePointerManagerState,
         selection::{data_device::DataDeviceState, primary_selection::PrimarySelectionState},
         shell::xdg::{decoration::XdgDecorationState, XdgShellState},
         shm::ShmState,
@@ -132,6 +134,8 @@ pub struct Protocols {
     pub _scale: FractionalScaleManagerState,
     pub _cursor: CursorShapeManagerState,
     pub _pixel: SinglePixelBufferState,
+    pub _constraints: PointerConstraintsState,
+    pub _relative: RelativePointerManagerState,
 }
 
 pub struct Lemnis {
@@ -151,6 +155,7 @@ pub struct Lemnis {
     pub backend: Backend,
     pub output: Output,
     pub scene: Scene,
+    pub settings: lemnis_settings::Settings,
     pub theme: &'static Theme,
     pub ui: Ui,
     pub notices: Notices,
@@ -166,6 +171,16 @@ pub struct Lemnis {
     pub hold: Option<std::os::fd::OwnedFd>,
     pub sound: Option<Sound>,
     pub shot: Shot,
+    pub x11: Option<crate::x11::X11>,
+    pub clips: crate::clips::Clips,
+    /// Who is told what the user answers, and what they are asked now.
+    #[cfg(feature = "screen")]
+    pub agent: Option<std::sync::mpsc::Sender<crate::agent::Answer>>,
+    #[cfg(feature = "screen")]
+    pub asked: Option<crate::agent::Asked>,
+    /// For the computer to do when Lemnis has ended.
+    #[cfg(feature = "screen")]
+    pub then: Option<&'static str>,
     pub dirty: bool,
 
     /// The lowest first.
@@ -210,10 +225,13 @@ impl Lemnis {
             _scale: FractionalScaleManagerState::new::<Self>(&dh),
             _cursor: CursorShapeManagerState::new::<Self>(&dh),
             _pixel: SinglePixelBufferState::new::<Self>(&dh),
+            _constraints: PointerConstraintsState::new::<Self>(&dh),
+            _relative: RelativePointerManagerState::new::<Self>(&dh),
             primary,
             seats,
         };
         let socket = Self::listen(event_loop, display)?;
+        let chosen = lemnis_settings::Settings::read();
         let mut state = Self {
             display: dh,
             socket,
@@ -224,13 +242,14 @@ impl Lemnis {
             protocols,
             popups: PopupManager::default(),
             seat,
-            input: Input::from_env(backend.windowed()),
+            input: Input::new(settings::window_key(&chosen, backend.windowed())),
             cursor: CursorImageStatus::default_named(),
             dnd_icon: None,
             backend,
             output,
             scene,
-            theme: settings::theme(),
+            theme: settings::theme(&chosen),
+            settings: chosen,
             ui: Ui::default(),
             notices: Notices::default(),
             #[cfg(feature = "screen")]
@@ -243,6 +262,14 @@ impl Lemnis {
             hold: None,
             sound: None,
             shot: Shot::default(),
+            x11: None,
+            clips: Default::default(),
+            #[cfg(feature = "screen")]
+            agent: None,
+            #[cfg(feature = "screen")]
+            asked: None,
+            #[cfg(feature = "screen")]
+            then: None,
             dirty: true,
             windows: Vec::new(),
             focused: None,
@@ -288,20 +315,39 @@ impl Lemnis {
         if let Some(folder) = folder {
             start.current_dir(folder);
         }
+        // Each in the newer way if it can.
+        let (gtk, qt) = match &self.x11 {
+            Some(x11) => {
+                start.env("DISPLAY", &x11.display);
+                ("wayland,x11", "wayland;xcb")
+            }
+            None => {
+                start.env_remove("DISPLAY");
+                ("wayland", "wayland")
+            }
+        };
         let child = start
             .args(args)
             .env("WAYLAND_DISPLAY", &self.socket)
+            .envs(self.pointer_look().map(|(theme, size)| [("XCURSOR_THEME", theme), ("XCURSOR_SIZE", size.to_string())]).into_iter().flatten())
             .env("XDG_SESSION_TYPE", "wayland")
-            .env("GDK_BACKEND", "wayland")
-            .env("QT_QPA_PLATFORM", "wayland")
+            .env("GDK_BACKEND", gtk)
+            .env("QT_QPA_PLATFORM", qt)
             .env("ELECTRON_OZONE_PLATFORM_HINT", "wayland")
-            .env_remove("DISPLAY")
             .stdin(Stdio::null())
             .spawn();
         match child {
             Ok(child) => self.children.push(child),
             Err(e) => tracing::error!("{:?} did not start: {e}", program.as_ref()),
         }
+    }
+
+    /// A password is asked for; nothing else goes on meanwhile.
+    pub fn asking(&self) -> bool {
+        #[cfg(feature = "screen")]
+        return self.asked.is_some();
+        #[cfg(not(feature = "screen"))]
+        false
     }
 
     pub fn locked(&self) -> bool {
@@ -490,6 +536,7 @@ impl Lemnis {
         let Some(window) = self.window_of(surface) else { return };
         self.windows.retain(|p| p.window != window);
         self.input.forget(&window);
+        self.save_clip();
         if self.focused.as_ref() == Some(&window) {
             self.focused = None;
             let next = self.windows.iter().rev().find(|p| p.at.is_some());

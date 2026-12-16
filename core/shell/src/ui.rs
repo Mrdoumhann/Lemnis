@@ -5,7 +5,8 @@
 use std::{path::Path, time::{Instant, SystemTime}};
 
 use lemnis_apps::{App, Places};
-use lemnis_pixels::{dock, icon, notice, shelf, sheet, symbol, Image, Sheet, UNIT};
+use lemnis_pixels::{dock, icon, list, notice, shelf, sheet, symbol, Image, Sheet, UNIT};
+use lemnis_words::Words;
 use serde_json::{json, Value};
 use smithay::{
     backend::renderer::gles::{GlesError, GlesRenderer, GlesTexProgram},
@@ -21,11 +22,12 @@ use smithay::{
 
 use crate::{
     clock,
+    menu::{self, Menu},
     picture::{Crisp, Picture},
     settings,
     sound::{Ask, Level},
     state::{Lemnis, Placed},
-    words::Words,
+
 };
 
 const LEFT: u32 = 0x110;
@@ -38,6 +40,9 @@ pub enum Over {
     Shelf(shelf::Spot),
     /// By its id.
     Notice(u32, notice::Spot),
+    Menu(list::Spot),
+    /// Anywhere, while a password is asked for.
+    Asked,
     /// Anywhere else while the shelf is open.
     Beside,
 }
@@ -96,6 +101,8 @@ enum Sign {
     #[cfg(feature = "screen")]
     Network,
     Sound,
+    #[cfg(feature = "screen")]
+    Computer,
 }
 
 /// One place in the dock: an app, or a window no app is known for.
@@ -158,11 +165,13 @@ pub struct Ui {
     unknown: Option<Image>,
     dock_drawn: Option<(DockIs, Drawn)>,
     shelf_drawn: Option<(ShelfIs, Drawn)>,
+    pub menu: Option<Menu>,
+    pub menu_drawn: Option<(menu::Is, Drawn)>,
 }
 
 impl Ui {
     pub fn is_open(&self) -> bool {
-        self.shelf.is_some()
+        self.shelf.is_some() || self.menu.is_some()
     }
 
     /// The first there is of those names.
@@ -174,7 +183,7 @@ impl Ui {
     /// The topmost first.
     pub fn elements(&self, program: &GlesTexProgram) -> Vec<Crisp> {
         let mut all = Vec::new();
-        for drawn in [self.shelf_drawn.as_ref().map(|d| &d.1), self.dock_drawn.as_ref().map(|d| &d.1)] {
+        for drawn in [self.menu_drawn.as_ref().map(|d| &d.1), self.shelf_drawn.as_ref().map(|d| &d.1), self.dock_drawn.as_ref().map(|d| &d.1)] {
             all.extend(drawn.into_iter().flat_map(|d| d.elements(program)));
         }
         all
@@ -265,7 +274,7 @@ impl Lemnis {
         self.ui.stamp = stamp;
         self.ui.scan += 1;
         if self.ui.scan == 1 {
-            self.ui.kept = settings::dock().unwrap_or_else(|| self.usual_apps());
+            self.read_dock();
         }
         if let Some(shelf) = &self.ui.shelf {
             let searched = shelf.searched.clone();
@@ -274,10 +283,22 @@ impl Lemnis {
         self.dirty = true;
     }
 
+    pub fn read_dock(&mut self) {
+        self.ui.kept = self.settings.list("dock").unwrap_or_else(|| self.usual_apps());
+        self.dirty = true;
+    }
+
+    /// How a terminal is opened, and how it is told to run something.
+    pub fn terminal(&self) -> (Vec<String>, Vec<String>) {
+        lemnis_apps::terminal(&self.ui.apps, &self.settings.get("terminal"))
+    }
+
     /// For the dock, until the user chooses.
     fn usual_apps(&self) -> Vec<String> {
         let (apps, places) = (&self.ui.apps, Places::from_env());
-        let terminal = apps.iter().position(|a| a.entry.program() == terminal());
+        let program = self.terminal().0.swap_remove(0);
+        let program = program.rsplit('/').next().unwrap_or(&program);
+        let terminal = apps.iter().position(|a| a.entry.program() == program);
         let usual = |kind, category| lemnis_apps::usual(apps, &places, kind, category);
         let all = [
             terminal,
@@ -357,6 +378,10 @@ impl Lemnis {
         if self.ui.sound.is_some() {
             all.push(Sign::Sound);
         }
+        #[cfg(feature = "screen")]
+        if !self.backend.windowed() {
+            all.push(Sign::Computer);
+        }
         all
     }
 
@@ -382,6 +407,8 @@ impl Lemnis {
                 Some(l) if !l.off => (symbol::SOUND, 0, format!("Sound: {:.0}%", l.value * 100.0)),
                 _ => (symbol::SILENT, 0, "Sound: off".into()),
             },
+            #[cfg(feature = "screen")]
+            Sign::Computer => (symbol::POWER, 0, "Lock, sleep, log out, shut down".into()),
         };
         (dock::Sign { symbol, bright: sign == Sign::Missed, count }, words)
     }
@@ -390,6 +417,8 @@ impl Lemnis {
         match (sign, button) {
             (Sign::Missed, LEFT) => self.toggle_missed(),
             (Sign::Missed, RIGHT) => self.forget_missed(),
+            #[cfg(feature = "screen")]
+            (Sign::Computer, LEFT) => self.toggle_menu(menu::Kind::Computer),
             (Sign::Sound, LEFT) => self.ask_sound(Ask::Mute),
             (Sign::Sound, RIGHT) => {
                 let mixers = ["org.pulseaudio.pavucontrol", "pavucontrol"];
@@ -399,7 +428,7 @@ impl Lemnis {
             }
             // Until Lemnis has a list of its own.
             #[cfg(feature = "screen")]
-            (Sign::Network, LEFT) => self.spawn(&[terminal(), "-e".into(), "nmtui".into()], None),
+            (Sign::Network, LEFT) => self.spawn(&["lemnis-own", "settings", "network"], None),
             _ => {}
         }
     }
@@ -414,6 +443,7 @@ impl Lemnis {
     #[cfg(feature = "screen")]
     pub fn close_ui(&mut self) {
         self.ui.shelf = None;
+        self.ui.menu = None;
         self.ui.armed = None;
         self.ui.hover = None;
     }
@@ -464,11 +494,17 @@ impl Lemnis {
 
     fn open_app(&mut self, app: usize) {
         let Some(entry) = self.ui.apps.get(app).map(|a| a.entry.clone()) else { return };
-        let mut command = entry.command;
-        if entry.terminal {
-            command.splice(0..0, [terminal(), "-e".into()]);
+        let folder = entry.folder.as_deref().filter(|f| Path::is_dir(f));
+        match entry.terminal {
+            true => self.spawn_in_terminal(entry.command, folder),
+            false => self.spawn(&entry.command, folder),
         }
-        self.spawn(&command, entry.folder.as_deref().filter(|f| Path::is_dir(f)));
+    }
+
+    fn spawn_in_terminal(&mut self, command: Vec<String>, folder: Option<&Path>) {
+        let mut whole = self.terminal().1;
+        whole.extend(command);
+        self.spawn(&whole, folder);
     }
 
     // ---- the shelf ------------------------------------------------------
@@ -480,6 +516,10 @@ impl Lemnis {
 
     pub fn toggle_shelf(&mut self) {
         self.dirty = true;
+        if self.ui.menu.take().is_some() {
+            self.refresh_pointer();
+            return;
+        }
         if self.ui.shelf.take().is_none() {
             self.motion.stop();
             self.ui.shelf = Some(Shelf::default());
@@ -504,7 +544,20 @@ impl Lemnis {
         }
     }
 
+    /// Where the list of what to do with the computer comes from.
+    pub fn power_sign(&self) -> Option<(i32, i32)> {
+        #[cfg(feature = "screen")]
+        if let Some(i) = self.signs().iter().position(|s| *s == Sign::Computer) {
+            let place = self.dock_place();
+            return Some((place.sign_middle(i).0, place.y));
+        }
+        None
+    }
+
     pub fn type_in_shelf(&mut self, typed: Typed) {
+        if self.ui.menu.is_some() {
+            return self.type_in_menu(typed);
+        }
         let columns = self.shelf_place().columns as i32;
         let Some(shelf) = &mut self.ui.shelf else { return };
         let mut searched = shelf.searched.clone();
@@ -576,10 +629,16 @@ impl Lemnis {
     pub fn ui_over(&self) -> Option<Over> {
         let p = self.input.pointer;
         let (x, y) = (p.x / UNIT as f64, p.y / UNIT as f64);
+        if self.asking() {
+            return Some(Over::Asked);
+        }
+        if let Some(spot) = self.menu_place().and_then(|p| p.at(x, y)) {
+            return Some(Over::Menu(spot));
+        }
         if let Some(over) = self.notice_at(x, y) {
             return Some(over);
         }
-        if self.ui.is_open() {
+        if self.ui.shelf.is_some() {
             if let Some(spot) = self.shelf_place().at(x, y) {
                 return Some(Over::Shelf(spot));
             }
@@ -592,6 +651,9 @@ impl Lemnis {
     pub fn choose_under_pointer(&mut self) {
         if !self.ui.is_open() {
             return;
+        }
+        if let Some(Over::Menu(list::Spot::Row(row))) = self.ui_over() {
+            self.choose_menu_row(row);
         }
         if let Some(Over::Shelf(shelf::Spot::Card(index))) = self.ui_over() {
             let first = self.shelf_first();
@@ -648,6 +710,7 @@ impl Lemnis {
                     }
                 }
             }
+            Over::Menu(list::Spot::Row(row)) if button != MIDDLE => self.press_menu(row, button == RIGHT),
             Over::Notice(id, spot) => self.press_notice(id, spot, button == LEFT),
             Over::Shelf(shelf::Spot::Up) if button == LEFT => self.scroll(-1.0),
             Over::Shelf(shelf::Spot::Down) if button == LEFT => self.scroll(1.0),
@@ -660,6 +723,7 @@ impl Lemnis {
     pub fn ui_wheel(&mut self, steps: f64) {
         match self.ui_over() {
             Some(Over::Shelf(_)) => self.scroll(steps),
+            Some(Over::Menu(_)) => self.scroll_menu(steps),
             Some(Over::Notice(..)) if steps != 0.0 => self.scroll_notices(steps > 0.0),
             Some(Over::Dock(dock::Spot::Sign(index))) if self.signs().get(index) == Some(&Sign::Sound) => {
                 self.ui.rest += steps;
@@ -677,7 +741,7 @@ impl Lemnis {
 
     /// Draw anew what should look otherwise.
     pub fn update_ui(&mut self) {
-        if let Err(e) = self.update_dock().and_then(|_| self.update_shelf()).and_then(|_| self.update_notices()) {
+        if let Err(e) = self.update_dock().and_then(|_| self.update_shelf()).and_then(|_| self.update_menu()).and_then(|_| self.update_notices()) {
             tracing::warn!("the dock is not drawn: {e}");
         }
     }
@@ -710,7 +774,7 @@ impl Lemnis {
             tiles: items.iter().map(|i| (i.id.clone(), !i.windows.is_empty(), used(i))).collect(),
             hover,
             name,
-            time: clock::now(),
+            time: clock::now(self.settings.get("clock") == "12"),
             signs: self.signs().into_iter().map(|s| self.sign_look(s).0).collect(),
             scan: self.ui.scan,
         };
@@ -825,10 +889,6 @@ impl Lemnis {
             .collect();
         json!({"searched": shelf.searched, "found": shelf.found.len(), "chosen": shelf.chosen, "cards": cards})
     }
-}
-
-pub fn terminal() -> String {
-    std::env::var("LEMNIS_TERMINAL").unwrap_or_else(|_| "alacritty".into())
 }
 
 fn calls_itself(p: &Placed) -> String {

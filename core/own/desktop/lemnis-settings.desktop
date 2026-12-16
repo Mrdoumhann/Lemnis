@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Comment=Themes, screen, mouse, keyboard, sound, network and apps
+Exec=lemnis-own settings
+Categories=Settings;
+Keywords=theme;wifi;sound;volume;mouse;keyboard;scale;ayarlar;
+OnlyShowIn=Lemnis;
+StartupWMClass=lemnis-settings

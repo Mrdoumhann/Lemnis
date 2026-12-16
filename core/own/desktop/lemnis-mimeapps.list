@@ -1,0 +1,8 @@
+[Default Applications]
+inode/directory=lemnis-files.desktop
+image/png=lemnis-pictures.desktop
+image/jpeg=lemnis-pictures.desktop
+image/webp=lemnis-pictures.desktop
+image/gif=lemnis-pictures.desktop
+image/bmp=lemnis-pictures.desktop
+image/vnd.microsoft.icon=lemnis-pictures.desktop

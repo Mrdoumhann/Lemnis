@@ -75,6 +75,10 @@ impl Lemnis {
                 Why::Asked => {
                     tracing::info!("{} windows stayed open: not ending", state.windows.len());
                     state.ending = None;
+                    #[cfg(feature = "screen")]
+                    {
+                        state.then = None;
+                    }
                     state.show_all();
                 }
             }

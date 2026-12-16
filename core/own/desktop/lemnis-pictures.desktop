@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Pictures
+Comment=Look at pictures
+Exec=lemnis-own pictures %f
+Categories=Graphics;Viewer;
+Keywords=photo;image;resimler;
+OnlyShowIn=Lemnis;
+StartupWMClass=lemnis-pictures

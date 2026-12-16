@@ -77,7 +77,7 @@ def use():
     time.sleep(12)
     pc.shot('login-screen')
     log_in()
-    check('Lemnis comes up from it', bool(until(lambda: pc.state()['windows'], 40)))
+    check('Lemnis comes up from it', bool(until(pc.state, 40)))
     time.sleep(3)
     pc.shot('login-lemnis')
     check('the session is told so', 'active' == user('systemctl --user is-active graphical-session.target').strip())
@@ -89,6 +89,35 @@ def use():
     check('what apps say comes to it', 'Comm=lemnis' in owner, owner[:200])
     check('the portals answer', scheme.startswith('v '), scheme.strip())
     check('passwords can be kept', 'org.freedesktop.secrets' in user('busctl --user list'))
+
+    s = pc.state()
+    check('with nothing open', s['windows'] == [] and s['dock']['shown'])
+    check('what the user has start by itself did', bool(until(lambda: pc.run('cat /tmp/started 2>/dev/null').strip() == 'Lemnis', 10)), user('systemctl --user list-units "app-*" --no-pager'))
+    check('and not what is for GNOME', not pc.run('ls /tmp/started-gnome 2>/dev/null'))
+    check('it begins as GNOME was', 'left-handed = ' in pc.run('cat ~/.config/lemnis/settings'), pc.run('cat ~/.config/lemnis/settings'))
+
+    pc.keys('meta_l', 'ret')
+    check('a terminal is found', bool(until(lambda: pc.state()['windows'], 20)))
+    time.sleep(2)
+    asked = lambda: pc.state()['asked']
+    who = lambda: pc.run('cat /tmp/who 2>&1; echo').split()
+    pc.keys('w')
+    pc.keys('ret')
+    check('a password for the system is asked for', bool(until(asked, 15)), asked())
+    pc.keys('x')
+    pc.keys('ret')
+    check('a wrong one is said to be', bool(until(lambda: asked() and asked()['wrong'], 15)), asked())
+    for k in PASSWORD:
+        pc.keys(k)
+    pc.keys('ret')
+    check('the right one does', bool(until(lambda: who()[:1] == ['0'], 15)) and asked() is None, (who(), asked()))
+    pc.run('rm /tmp/who')
+    pc.keys('w')
+    pc.keys('ret')
+    until(asked, 15)
+    pc.keys('esc')
+    check('Esc is a no', bool(until(lambda: '126' in who(), 10)), who())
+    pc.run('root:rm -f /run/faillock/tester')
 
     pc.keys('meta_l', 'l')
     locked = lambda: pc.state()['locked']
@@ -133,6 +162,36 @@ def use():
     pc.run('root:rm -f /run/faillock/tester')
     check('sleep waits for the lock', 'Lemnis' in user('systemd-inhibit --list 2>&1'))
 
+    # What Lemnis brings is for Lemnis.
+    opens = lambda desktop: [user(f'XDG_CURRENT_DESKTOP={desktop} gio mime {k} 2>&1 | head -1').split(': ')[-1].strip()
+                             for k in ('inode/directory', 'image/png')]
+    check('in Lemnis its own apps open folders and pictures', opens('Lemnis') == ['lemnis-files.desktop', 'lemnis-pictures.desktop'], opens('Lemnis'))
+    check('on GNOME they do not', not any('lemnis' in o for o in opens('GNOME')), opens('GNOME'))
+
+    # A real NetworkManager, and a network that asks for a password.
+    print(pc.run('root:air 2>&1 | tail -3'))
+    pc.ask('show-all')
+    user('for p in $(pgrep -x alacritty); do kill $p; done')
+    until(lambda: not pc.state()['windows'], 5)
+    # From the dock: what is started elsewhere is not of the session, and may not.
+    pc.to(*until(lambda: pc.state()['dock']['signs']['network'], 10)['at'])
+    pc.click()
+    until(lambda: pc.state()['windows'][-1]['app'] == 'lemnis-settings', 10)
+    check('it is seen in the air', bool(until(lambda: 'Air' in user('nmcli -t -f SSID device wifi list'), 40)))
+    time.sleep(5)
+    s = pc.rested()
+    w, zoom = s['windows'][-1], s['camera']['zoom']
+    pc.shot('login-air')
+    pc.to((w['x'] + 2 * 160 - s['camera']['x']) * zoom, (w['y'] + 32 + 2 * 99 - s['camera']['y']) * zoom)
+    pc.click()
+    for k in (*'secret', '1', '2', 'ret'):
+        pc.keys(k)
+    joined = until(lambda: 'wlan0:connected:Air' in user('nmcli -t -f DEVICE,STATE,CONNECTION device'), 30)
+    time.sleep(2)
+    pc.shot('login-joined')
+    check('a network is joined with its password', bool(joined), user('nmcli -t -f DEVICE,STATE,CONNECTION device'))
+    pc.keys('meta_l', 'q')
+
     pc.keys('ctrl', 'alt', 'backspace')
     check('ended, the login screen is back', bool(until(lambda: not pc.run('pgrep -x lemnis') and greeter(), 20)))
     time.sleep(8)
@@ -140,17 +199,18 @@ def use():
     env = user('systemctl --user show-environment')
     check('and nothing is left of it', 'WAYLAND_DISPLAY' not in env)
     log_in()
-    check('it comes up a second time', bool(until(lambda: pc.state()['windows'], 40)))
+    check('it comes up a second time', bool(until(pc.state, 40)))
 
     pc.run('pkill -KILL -x lemnis')
     time.sleep(10)
     check('killed, the login screen is back', greeter() and not pc.run('pgrep -x lemnis'))
     log_in()
-    check('and it comes up again', bool(until(lambda: pc.state()['windows'], 40)))
+    check('and it comes up again', bool(until(pc.state, 40)))
 
 
-make()
-signal.alarm(400)
+if '--as-is' not in sys.argv:
+    make()
+signal.alarm(500)
 pc = Arch()
 try:
     use()

@@ -74,6 +74,7 @@ pub struct Screen {
     output: Output,
     session: LibSeatSession,
     keyboards: Vec<InputDevice>,
+    mice: Vec<InputDevice>,
     /// A picture is on its way to the monitor, or it is too early for another.
     waiting: bool,
     handle: LoopHandle<'static, Lemnis>,
@@ -91,7 +92,8 @@ fn name_of(info: &connector::Info) -> String {
 }
 
 fn find_monitor(drm: &DrmDevice) -> Result<Option<Monitor>, Error> {
-    let wanted = std::env::var("LEMNIS_OUTPUT").ok();
+    let chosen = || lemnis_settings::Settings::read().chosen("monitor").filter(|m| !m.is_empty());
+    let wanted = std::env::var("LEMNIS_OUTPUT").ok().or_else(chosen);
     let resources = drm.resource_handles()?;
     let mut found: Option<Monitor> = None;
     for handle in resources.connectors() {
@@ -196,8 +198,7 @@ pub fn start(
             model: "Unknown".into(),
         },
     );
-    let scale = std::env::var("LEMNIS_SCALE").ok().and_then(|s| s.parse::<f64>().ok());
-    let scale = scale.filter(|s| (0.5..=4.0).contains(s)).unwrap_or(1.0);
+    let scale = crate::settings::scale(&lemnis_settings::Settings::read());
     output.change_current_state(
         None,
         Some(Transform::Normal),
@@ -230,6 +231,7 @@ pub fn start(
         output: output.clone(),
         session: session.clone(),
         keyboards: Vec::new(),
+        mice: Vec::new(),
         waiting: false,
         handle: handle.clone(),
     };
@@ -257,6 +259,7 @@ pub fn start(
         InputEvent::DeviceRemoved { device } => {
             if let Backend::Screen(screen) = &mut state.backend {
                 screen.keyboards.retain(|k| *k != device);
+                screen.mice.retain(|m| *m != device);
             }
         }
         event => state.handle_input(event),
@@ -419,11 +422,35 @@ impl Screen {
     }
 }
 
+/// As the user wants them; what one does not know of, it says no to.
+fn set_mouse(device: &mut InputDevice, settings: &lemnis_settings::Settings) {
+    use smithay::reexports::input::AccelProfile;
+    // Only touchpads know of taps.
+    let touchpad = device.config_tap_finger_count() > 0;
+    if touchpad {
+        let _ = device.config_tap_set_enabled(settings.is_on("tap"));
+    }
+    let natural = settings.is_on(if touchpad { "natural-touchpad" } else { "natural-wheel" });
+    let _ = device.config_scroll_set_natural_scroll_enabled(natural);
+    let _ = device.config_accel_set_speed(settings.number("pointer-speed", -1.0, 1.0));
+    let even = settings.is_on("pointer-even");
+    let _ = device.config_accel_set_profile(if even { AccelProfile::Flat } else { AccelProfile::Adaptive });
+    let _ = device.config_left_handed_set(settings.is_on("left-handed"));
+}
+
+impl Screen {
+    pub fn set_mice(&mut self, settings: &lemnis_settings::Settings) {
+        self.mice.iter_mut().for_each(|m| set_mouse(m, settings));
+    }
+}
+
 impl Lemnis {
     fn device_added(&mut self, mut device: InputDevice) {
-        // Only touchpads know of it.
-        if device.config_tap_finger_count() > 0 {
-            let _ = device.config_tap_set_enabled(true);
+        if device.has_capability(DeviceCapability::Pointer) {
+            set_mouse(&mut device, &self.settings);
+            if let Backend::Screen(screen) = &mut self.backend {
+                screen.mice.push(device.clone());
+            }
         }
         if device.has_capability(DeviceCapability::Keyboard) {
             if let Some(keyboard) = self.seat.get_keyboard() {
