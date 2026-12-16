@@ -21,8 +21,10 @@ screen = [
 
 [dependencies]
 cosmic-text = "0.19"
+lemnis-apps = { path = "../apps" }
 lemnis-canvas = { path = "../canvas" }
 lemnis-pixels = { path = "../pixels" }
+libc = "0.2"
 serde_json = "1"
 signal-hook = { version = "0.3", default-features = false }
 tracing = "0.1"

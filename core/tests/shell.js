@@ -89,8 +89,8 @@ export default async ({say, check, sleep, mouse, shot, disable, root}) => {
     const {screen} = state();
     say(`screen ${screen.width}x${screen.height}, socket ${socket}`);
     const a = await open('First', 600, 400);
-    check(`the first opens in the middle of the view (${a?.x},${a?.y})`,
-        a && near(a.x + a.width / 2, screen.width / 2, 3) && near(a.y + a.height / 2, screen.height / 2, 3));
+    check(`the first opens in the middle of what the dock leaves (${a?.x},${a?.y})`,
+        a && near(a.x + a.width / 2, screen.width / 2, 3) && near(a.y + a.height / 2, state().dock.top / 2, 3));
     const b = await open('Second', 900, 600);
     check('the second goes beside it, and is the one in use', b && !overlap(a, b) && b.focused);
     const c = await open('Third', 800, 700);

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["canvas", "pixels", "shell"]
+members = ["apps", "canvas", "pixels", "shell"]
 
 [workspace.package]
 version = "0.1.0"

@@ -6,6 +6,7 @@
 
 mod backend;
 mod bar;
+mod clock;
 mod control;
 mod ending;
 mod input;
@@ -16,6 +17,7 @@ mod render;
 mod screen;
 mod settings;
 mod state;
+mod ui;
 mod windowed;
 mod words;
 
@@ -43,11 +45,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut state = start(&event_loop, display)?;
     control::listen(&event_loop.handle(), &state.socket)?;
     ending::listen(&event_loop.handle())?;
+    ui::listen(&mut state)?;
     tracing::info!(socket = ?state.socket, "ready");
 
     let command: Vec<_> = std::env::args_os().skip(1).collect();
     if !command.is_empty() {
-        state.spawn(&command);
+        state.spawn(&command, None);
     }
     event_loop.run(None, &mut state, |state| state.after_events())?;
     Ok(())

@@ -81,8 +81,8 @@ pub struct Scene {
     damage: OutputDamageTracker,
     grid: PixelShaderElement,
     grid_is: Option<([f32; 6], &'static str)>,
-    crisp: GlesTexProgram,
-    words: Words,
+    pub crisp: GlesTexProgram,
+    pub words: Words,
     /// Of the mark around the window in use.
     marks: [Id; 8],
     cursor: Option<CursorIcon>,
@@ -247,6 +247,7 @@ impl Lemnis {
     /// Draw all in another theme, and keep it for the next time.
     pub fn wear(&mut self, theme: &'static lemnis_pixels::Theme) {
         self.theme = theme;
+        self.refit();
         self.dirty = true;
         if let Err(e) = crate::settings::keep("theme", theme.name) {
             tracing::warn!("the theme is not kept: {e}");
@@ -345,6 +346,8 @@ impl Lemnis {
         };
 
         self.update_bars();
+        self.update_ui();
+        let ui = self.ui.elements(&self.scene.crisp);
         let (windows, focused, theme) = (&self.windows, &self.focused, self.theme);
         let grid = self.scene.grid.clone();
         let (crisp, marks) = (self.scene.crisp.clone(), self.scene.marks.clone());
@@ -371,6 +374,7 @@ impl Lemnis {
                     renderer, surface, at, scale, 1.0, Kind::Cursor,
                 ));
             }
+            elements.extend(ui.into_iter().map(Element::Crisp));
             for p in windows.iter().rev() {
                 let Some(at) = p.at else { continue };
                 let origin = at - p.window.geometry().loc;

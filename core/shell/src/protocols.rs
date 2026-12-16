@@ -156,7 +156,7 @@ impl XdgShellHandler for Lemnis {
     }
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
-        let area = self.area();
+        let area = self.room();
         surface.with_pending_state(|s| {
             // The app chooses its size; this is how big makes sense.
             s.bounds = Some((area.width as i32, area.height as i32).into());
@@ -281,17 +281,13 @@ impl Lemnis {
             .is_some_and(|(s, _)| s.id().same_client_as(&surface.id()))
     }
 
-    /// Menus keep to what is seen of the canvas.
+    /// Menus keep to what is seen of the canvas, above the dock.
     fn keep_in_view(&self, popup: &PopupSurface) {
         let kind = PopupKind::Xdg(popup.clone());
-        let Some(at) = find_popup_root_surface(&kind)
-            .ok()
-            .and_then(|root| self.window_of(&root))
-            .and_then(|w| self.placed(&w)?.at)
-        else {
-            return;
-        };
-        let view = self.view();
+        let root = find_popup_root_surface(&kind).ok();
+        let Some(window) = root.and_then(|root| self.window_of(&root)) else { return };
+        let Some(at) = self.placed(&window).and_then(|p| p.at) else { return };
+        let view = self.camera.rect_to_world(self.room_for(&window));
         let mut target = Rectangle::new(
             (view.x.ceil() as i32, view.y.ceil() as i32).into(),
             (view.width as i32, view.height as i32).into(),

@@ -29,12 +29,19 @@ The window key is Alt in a window and Super on the screen itself
 | Alt + arrows, Alt + Tab | the next window that way, the one longest unused |
 | Alt + F, Alt + Q | fill the screen and back, close |
 | Alt + T | the next theme |
+| Alt alone, or Alt + A | the shelf of all apps: type to search, Enter opens, Esc goes back |
 | Ctrl + Alt + F1 to F12 | another terminal or session (on the screen itself) |
 | Ctrl + Alt + Backspace | end Lemnis (on the screen itself) |
 
+## The dock
+A click opens an app or goes to its window, again to its next one; the middle
+button opens another. The right button keeps an app in the dock or takes it out,
+there and on the shelf. A window with the whole screen covers the dock.
+
 ## Settings
 `~/.config/lemnis/settings`, read at the start, lines of `name = value`. So far
-there is `theme`: 16-bit, 16-bit night, 8-bit, Super, Handheld, Night, Paper or
+there are `dock`, the apps kept in it by the names of their desktop files, with
+commas between, and `theme`: 16-bit, 16-bit night, 8-bit, Super, Handheld, Night, Paper or
 Nineties.
 
 ## On the login screen
@@ -64,6 +71,8 @@ card has one monitor and no 3D, so real drivers are not tried there.
   no picture files. One Lemnis pixel is 2×2 units of the canvas. Titles the font
   cannot write are in an ordinary one (`shell/src/words.rs`). `design/` is the
   draft it comes from: open `design/index.html`.
+- `apps/`: the apps there are, from their desktop files: names, search, how they
+  are started, and their own icons made into ones of 32 pixels in few colours.
 - `shell/`: the compositor, on [Smithay](https://github.com/Smithay/smithay)
   (MIT). Windows and the pointer are in canvas coordinates throughout; only
   drawing knows the camera.
@@ -72,5 +81,5 @@ card has one monitor and no 3D, so real drivers are not tried there.
   answered in JSON.
 
 ## Not there yet
-Several monitors, X11 apps, panels, notifications, a lock screen, screen sharing, touch, input
+Several monitors, X11 apps, sound and network in the dock, notifications, a lock screen, screen sharing, touch, input
 methods, tabs pulled out of browsers, HDR.

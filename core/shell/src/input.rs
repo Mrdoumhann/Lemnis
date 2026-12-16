@@ -28,6 +28,7 @@ use smithay::{
 };
 
 use crate::{
+    ui::Typed,
     bar::Part,
     ending::Why,
     state::{Anchor, Hit, Lemnis},
@@ -65,6 +66,8 @@ impl From<ResizeEdge> for Edges {
     }
 }
 
+const TAP: Duration = Duration::from_millis(400);
+
 enum Drag {
     Pan { last: Point, trail: Vec<(Instant, Point)> },
     Move { window: Window, offset: Point, from: Point, start: Instant, was: Spot<i32, Logical> },
@@ -88,6 +91,8 @@ pub struct Input {
     last_press: Option<(Window, Instant)>,
     /// Keys Lemnis took; their release is not for the app either.
     taken: HashSet<Keycode>,
+    /// The window key is down, and nothing else was since.
+    tap: Option<Instant>,
 }
 
 impl Input {
@@ -109,6 +114,7 @@ impl Input {
             armed: None,
             last_press: None,
             taken: HashSet::new(),
+            tap: None,
         }
     }
 
@@ -142,6 +148,9 @@ enum Action {
     Next,
     Fill,
     Theme,
+    /// All apps, or away with them.
+    Shelf,
+    Typed(Typed),
     /// To another of the computer's terminals.
     #[cfg(feature = "screen")]
     Switch(i32),
@@ -200,6 +209,17 @@ impl Lemnis {
         let time = self.now();
         let windowed = self.backend.windowed();
         let action = keyboard.input(self, code, event.state(), Self::serial(), time, |state, mods, k| {
+            let sym = k.modified_sym();
+            let alone = match state.input.modifier {
+                Modifier::Alt => sym.raw() == key::KEY_Alt_L,
+                Modifier::Super => matches!(sym.raw(), key::KEY_Super_L | key::KEY_Super_R),
+            };
+            if pressed {
+                let plain = !(mods.ctrl || mods.shift);
+                state.input.tap = (alone && plain).then(Instant::now);
+            } else if !alone {
+                state.input.tap = None;
+            }
             if !pressed {
                 return if state.input.taken.remove(&code) {
                     FilterResult::Intercept(None)
@@ -223,8 +243,24 @@ impl Lemnis {
                     return FilterResult::Intercept(Some(way));
                 }
             }
-            if !state.input.held(mods) || mods.ctrl {
+            let shelf = state.ui.is_open();
+            // Those that only change others are for all to know of.
+            if sym.is_modifier_key() {
                 return FilterResult::Forward;
+            }
+            let other = |state: &mut Self| {
+                if !shelf {
+                    return FilterResult::Forward;
+                }
+                state.input.taken.insert(code);
+                FilterResult::Intercept(None)
+            };
+            if shelf && !state.input.held(mods) {
+                state.input.taken.insert(code);
+                return FilterResult::Intercept(Typed::from(sym, mods.ctrl).map(Action::Typed));
+            }
+            if !state.input.held(mods) || mods.ctrl {
+                return other(state);
             }
             // By the plain key, whatever the modifiers make of it.
             let sym = k.raw_latin_sym_or_raw_current_sym().map(|s| s.raw()).unwrap_or_default();
@@ -233,6 +269,7 @@ impl Lemnis {
                 key::KEY_q => Action::Close,
                 key::KEY_f => Action::Fill,
                 key::KEY_t => Action::Theme,
+                key::KEY_a => Action::Shelf,
                 key::KEY_0 => Action::ShowAll,
                 key::KEY_1 => Action::Full,
                 key::KEY_plus | key::KEY_equal | key::KEY_KP_Add => Action::Zoom(NOTCH * NOTCH),
@@ -242,7 +279,7 @@ impl Lemnis {
                 key::KEY_Up => Action::Go(0.0, -1.0),
                 key::KEY_Down => Action::Go(0.0, 1.0),
                 key::KEY_Tab => Action::Next,
-                _ => return FilterResult::Forward,
+                _ => return other(state),
             };
             state.input.taken.insert(code);
             FilterResult::Intercept(Some(action))
@@ -250,14 +287,16 @@ impl Lemnis {
         if let Some(Some(action)) = action {
             self.act(action);
         }
+        if !pressed && self.input.tap.take().is_some_and(|t| t.elapsed() < TAP) {
+            self.act(Action::Shelf);
+        }
     }
 
     fn act(&mut self, action: Action) {
         let area = self.area();
         match action {
             Action::Terminal => {
-                let terminal = std::env::var("LEMNIS_TERMINAL").unwrap_or_else(|_| "alacritty".into());
-                self.spawn(&[terminal]);
+                self.spawn(&[crate::ui::terminal()], None);
             }
             Action::Quit => self.end(Why::Asked),
             #[cfg(feature = "screen")]
@@ -276,6 +315,8 @@ impl Lemnis {
                     self.toggle_fill(&window);
                 }
             }
+            Action::Shelf => self.toggle_shelf(),
+            Action::Typed(typed) => self.type_in_shelf(typed),
             Action::Theme => self.wear(self.theme.next()),
             Action::ShowAll => self.show_all(),
             Action::Full => match self.focused.clone() {
@@ -286,7 +327,7 @@ impl Lemnis {
                 }
             },
             Action::Zoom(factor) => {
-                self.motion.zoom_by(self.camera, factor, area.centre());
+                self.motion.zoom_by(self.camera, factor, self.room().centre());
                 self.dirty = true;
             }
             Action::Go(dx, dy) => {
@@ -311,11 +352,11 @@ impl Lemnis {
         }
     }
 
-    fn go_to(&mut self, window: Window) {
+    pub fn go_to(&mut self, window: Window) {
         self.focus(Some(window.clone()));
         if let Some(rect) = self.placed(&window).and_then(|p| p.rect()) {
             let zoom = self.motion.destination(self.camera).zoom;
-            self.fly(Camera::for_window(rect, self.area(), zoom));
+            self.fly(Camera::for_window(rect, self.room_for(&window), zoom));
         }
     }
 
@@ -326,7 +367,12 @@ impl Lemnis {
     pub fn refresh_pointer(&mut self) {
         let Some(pointer) = self.seat.get_pointer() else { return };
         let at = self.camera.to_world(self.input.pointer);
-        let hit = if self.input.drag.is_some() { None } else { self.hit(at) };
+        let over = if self.input.drag.is_some() || pointer.is_grabbed() { None } else { self.ui_over() };
+        if self.ui.hover != over {
+            self.ui.hover = over;
+            self.dirty = true;
+        }
+        let hit = if self.input.drag.is_some() || over.is_some() { None } else { self.hit(at) };
         let (under, part) = match hit {
             Some(Hit::App(_, surface, origin)) => (Some((surface, origin)), None),
             // Not while an app holds the pointer, or has a menu open.
@@ -386,6 +432,7 @@ impl Lemnis {
             None => {}
         }
         self.refresh_pointer();
+        self.choose_under_pointer();
         self.dirty |= self.draws_pointer();
     }
 
@@ -413,7 +460,11 @@ impl Lemnis {
     fn button(&mut self, button: u32, state: ButtonState) {
         let Some(pointer) = self.seat.get_pointer() else { return };
         let pressed = state == ButtonState::Pressed;
+        self.input.tap = None;
         if !pressed {
+            if self.ui_release(button) {
+                return;
+            }
             if let Some((_, with)) = &self.input.drag {
                 if *with == button {
                     self.end_drag(button);
@@ -434,6 +485,9 @@ impl Lemnis {
         } else if self.input.drag.is_some() {
             return;
         } else {
+            if !pointer.is_grabbed() && self.ui_press(button) {
+                return;
+            }
             let at = self.camera.to_world(self.input.pointer);
             let under = self.under(at);
             // An open menu closes by a press anywhere; that is its own affair.
@@ -624,6 +678,15 @@ impl Lemnis {
         let (dx, dy) = (amount(Axis::Horizontal), amount(Axis::Vertical));
         let at = self.camera.to_world(self.input.pointer);
         let held = self.modifier_held();
+        self.input.tap = None;
+        if !pointer.is_grabbed() && self.ui_over().is_some() {
+            let steps = match event.source() {
+                AxisSource::Finger => dy / 60.0,
+                _ => notches(Axis::Vertical).unwrap_or(dy / 15.0),
+            };
+            self.ui_wheel(steps);
+            return;
+        }
         if !pointer.is_grabbed() && (held || self.under(at).is_none()) {
             // A touchpad moves the canvas; a wheel, or the modifier, zooms it.
             if event.source() == AxisSource::Finger && !held {

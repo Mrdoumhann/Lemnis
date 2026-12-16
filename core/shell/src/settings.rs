@@ -20,6 +20,12 @@ pub fn theme() -> &'static Theme {
     found.unwrap_or(&THEMES[0])
 }
 
+/// The apps kept in the dock, by their ids. None: never chosen.
+pub fn dock() -> Option<Vec<String>> {
+    let list = read(&fs::read_to_string(file()?).ok()?, "dock")?;
+    Some(list.split(',').map(|id| id.trim().to_string()).filter(|id| !id.is_empty()).collect())
+}
+
 pub fn keep(name: &str, value: &str) -> io::Result<()> {
     let file = file().ok_or_else(|| io::Error::other("no home folder"))?;
     keep_in(&file, name, value)

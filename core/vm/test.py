@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Lemnis on the screen itself, used in a virtual computer: core/vm/build.sh,
-then core/vm/test.py [use bars looks told crash]. Pictures of it go to
+then core/vm/test.py [use bars looks apps told crash]. Pictures of it go to
 core/target/vm."""
 import signal, sys, time
 from computer import Computer, OUT
 
 failed = 0
+# Of the 900 of the screen, what the first theme's dock leaves.
+ROOM = 900 - 114
 
 
 def check(what, ok, more=''):
@@ -73,7 +75,8 @@ def use():
     check('Super+Enter opens a terminal', bool(foot))
     s = pc.rested()
     foot = window('foot')
-    check('in the middle, in use', foot['focused'] and near(foot['x'] + foot['width'] / 2 - s['camera']['x'], 800, 3))
+    check('in the middle, in use', foot['focused'] and near(foot['x'] + foot['width'] / 2 - s['camera']['x'], 800, 3)
+          and near(foot['y'] + foot['height'] / 2 - s['camera']['y'], ROOM / 2, 3))
 
     pc.start('foot', '-a', 'typed', '-T', 'Typed', 'bash', '-c', '"read x; echo \\$x > /tmp/typed; sleep 999"')
     typed = until(lambda: window('Typed'), 15)
@@ -110,10 +113,10 @@ def use():
           f"{after['x'] - foot['x']:.0f},{after['y'] - foot['y']:.0f}")
 
     before = pc.rested()['camera']
-    pc.drag((20, 880), (320, 780))
+    pc.drag((20, 740), (320, 640))
     after = pc.rested()['camera']
     check('the empty canvas is dragged', near((before['x'] - after['x']) * zoom, 300, 4))
-    pc.to(20, 880)
+    pc.to(20, 740)
     for _ in range(2):
         pc.click('wheel-up')
     closer = pc.rested()['camera']['zoom']
@@ -230,7 +233,7 @@ def bars():
     pc.click()
     pc.click()
     s = pc.rested()
-    check('a double click fills the screen', near(one()['width'], 1600, 12) and near(one()['height'], 900, 24)
+    check('a double click fills the screen', near(one()['width'], 1600, 12) and near(one()['height'], ROOM, 24)
           and near(s['camera']['y'], one()['y'], 12), one())
     pc.to(*on(-44, 16))
     time.sleep(0.3)
@@ -313,6 +316,147 @@ def looks():
     pc.shot('look-night')
 
 
+def apps():
+    """The dock and the shelf."""
+    until(pc.state, 30)
+    dock = lambda: pc.state()['dock']
+    shelf = lambda: pc.state()['shelf']
+    item = lambda id: next((a for a in dock()['apps'] if a['id'] == id), None)
+    check('the dock has apps to begin with', bool(until(lambda: len(dock()['apps']) >= 2)), dock()['apps'])
+    check('and is at the bottom', dock()['shown'] and dock()['top'] == ROOM)
+    pc.to(800, 300)
+    time.sleep(0.4)
+    pc.shot('dock')
+
+    pc.keys('meta_l')
+    check('Super alone opens the shelf', bool(until(shelf, 3)))
+    everything = shelf()['found']
+    time.sleep(0.3)
+    pc.shot('shelf')
+    for k in ('f', 'o', 'o'):
+        pc.keys(k)
+    s = shelf()
+    check('typing finds', s['searched'] == 'foo' and 0 < s['found'] < everything and s['cards'][0]['id'] == 'foot', s)
+    pc.keys('esc')
+    check('Escape forgets the words', shelf()['searched'] == '' and shelf()['found'] == everything)
+    pc.keys('esc')
+    check('and again, the shelf is away', shelf() is None)
+    pc.keys('meta_l', 'a')
+    check('so do Super and A', bool(shelf()) and shelf()['searched'] == '')
+    for k in ('f', 'o', 'o', 't', 'ret'):
+        pc.keys(k)
+    check('Enter opens what is found', bool(until(lambda: pc.state()['windows'], 10)) and shelf() is None)
+    pc.rested()
+    foot = item('foot')
+    check('and the dock shows it as open', bool(foot) and foot['windows'] == 1, dock()['apps'])
+    camera = pc.state()['camera']
+    pc.keys('meta_l', 'left')
+    pc.rested()
+    check('a key with Super opens no shelf', shelf() is None)
+
+    # A second app, then back to the first from the dock.
+    editor = item('org.gnome.TextEditor')
+    if editor:
+        pc.to(*editor['at'])
+        pc.click()
+    check('a click in the dock opens an app', bool(editor) and bool(until(lambda: len(pc.state()['windows']) == 2, 25)))
+    pc.rested()
+    focused = lambda: next((w['app'] for w in pc.state()['windows'] if w['focused']), None)
+    check('it is in use', focused() == 'org.gnome.TextEditor', focused())
+    pc.to(*item('foot')['at'])
+    pc.click()
+    pc.rested()
+    check('a click on an open one goes to it', focused() == 'foot' and len(pc.state()['windows']) == 2, focused())
+
+    # Filled, a window is above the dock; with all of the screen, over it.
+    pc.keys('meta_l', 'f')
+    s = pc.rested()
+    w = next(w for w in s['windows'] if w['focused'])
+    check('a filled window ends where the dock begins', near(w['height'], ROOM, 20) and w['y'] + w['height'] - s['camera']['y'] <= ROOM + 1, w)
+    pc.ask('theme 8-bit')
+    time.sleep(0.5)
+    taller = next(w for w in pc.state()['windows'] if w['focused'])
+    pc.ask('theme 16-bit')
+    time.sleep(0.5)
+    again = next(w for w in pc.state()['windows'] if w['focused'])
+    check('and follows a dock of another height', taller['height'] > w['height'] and again['height'] == w['height'],
+          f"{w['height']:.0f}, {taller['height']:.0f}, {again['height']:.0f}")
+    pc.to(1590, ROOM + 60)
+    pc.click()
+    time.sleep(0.3)
+    check('a click beside the tiles is nobody else\'s', focused() == 'foot' and pc.state()['camera'] == s['camera'])
+    pc.drag((30, ROOM + 60), (400, ROOM + 60))
+    check('and the canvas is not dragged by the dock', pc.rested()['camera'] == s['camera'])
+    pc.keys('meta_l', 'f')
+    pc.rested()
+    # A menu opened close to the dock.
+    e = next(w for w in pc.state()['windows'] if w['app'] == 'org.gnome.TextEditor')
+    pc.ask(f"fly {e['x'] - 400} {e['y'] + e['height'] - ROOM + 4} 1")
+    pc.rested()
+    # Down from here it would end on the screen, but under the dock.
+    pc.to(700, 430)
+    time.sleep(0.4)
+    pc.click()
+    time.sleep(0.8)
+    plain = picture('menu-before')
+    pc.click('right')
+    time.sleep(1)
+    menu = picture('menu')
+    open_now = any(w['menu'] for w in pc.state()['windows'])
+    strip = lambda i: i.crop((0, ROOM - 100, 1600, ROOM))
+    check('a menu stays above the dock', open_now and alike(plain, menu) > 0.002 and alike(strip(plain), strip(menu)) == 0,
+          f'{alike(plain, menu):.1%}, {alike(strip(plain), strip(menu)):.1%} at the dock')
+    pc.keys('esc')
+    time.sleep(0.4)
+    pc.start('foot', '--fullscreen', '-T', 'Whole')
+    until(lambda: len(pc.state()['windows']) == 3, 15)
+    s = pc.rested()
+    whole = next(w for w in s['windows'] if w['title'] == 'Whole')
+    check('a window with the whole screen has the dock\'s place too', not s['dock']['shown'] and whole['bar'] == 0
+          and near(whole['height'], 900, 20) and near(whole['y'], s['camera']['y'], 12), whole)
+    pc.shot('fullscreen')
+    pc.keys('meta_l', 'q')
+    until(lambda: len(pc.state()['windows']) == 2, 5)
+    check('and gives it back', pc.rested()['dock']['shown'])
+    pc.to(*item('foot')['at'])
+    if focused() != 'foot':
+        pc.click()
+        pc.rested()
+
+    # Kept in the dock, and not.
+    pc.keys('meta_l')
+    until(shelf, 3)
+    for k in ('f', 'o', 'o'):
+        pc.keys(k)
+    card = shelf()['cards'][0]
+    pc.to(*card['at'])
+    before = len(dock()['apps'])
+    kept = lambda: 'foot' in pc.run('grep ^dock ~/.config/lemnis/settings')
+    pc.click('right')
+    time.sleep(0.2)
+    check('a right click takes it out of the dock', not kept() and shelf() is not None)
+    pc.click('right')
+    time.sleep(0.2)
+    check('and another keeps it there', kept())
+    pc.to(40, 40)
+    pc.click()
+    time.sleep(0.2)
+    check('a click beside the shelf closes it, and does no more', shelf() is None and focused() == 'foot')
+    for name in pc.ask('theme'):
+        pc.ask(f'theme {name}')
+        pc.keys('meta_l')
+        until(shelf, 3)
+        time.sleep(0.3)
+        pc.shot('shelf-' + name.replace(' ', '-'))
+        pc.keys('meta_l')
+        time.sleep(0.2)
+    check('Super closes it too', shelf() is None)
+    log = pc.run('cat /tmp/lemnis.log')
+    bad = [l for l in log.splitlines() if 'ERROR' in l or 'panicked' in l or 'not drawn' in l]
+    check('no errors', not bad, ' | '.join(bad[:4]))
+    print(next((l for l in log.splitlines() if 'apps are read' in l), ''))
+
+
 def told():
     """The system ends it, as when the computer is turned off."""
     until(pc.state, 30)
@@ -338,8 +482,8 @@ def crash():
     check('where one can write', pc.run('ls ~/x 2>&1').strip().endswith('/x') and 'No such' not in pc.run('ls ~/x 2>&1'))
 
 
-signal.alarm(480)
-chosen = [p for p in (use, bars, looks, told, crash) if p.__name__ in sys.argv[1:] or not sys.argv[1:]]
+signal.alarm(560)
+chosen = [p for p in (use, bars, looks, apps, told, crash) if p.__name__ in sys.argv[1:] or not sys.argv[1:]]
 for part in chosen:
     pc = Computer()
     try:

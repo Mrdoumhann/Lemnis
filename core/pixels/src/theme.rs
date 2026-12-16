@@ -149,6 +149,11 @@ impl Theme {
         if self.mark == Mark::Handles { CHOSEN } else { self.accent }
     }
 
+    /// Whether what floats on the screen is a band along all of its edge.
+    pub fn band(&self) -> bool {
+        self.style == Style::Cartridge
+    }
+
     /// The line around a window.
     pub fn edge(&self, in_use: bool) -> Colour {
         match self.style {

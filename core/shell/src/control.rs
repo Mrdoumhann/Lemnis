@@ -80,7 +80,7 @@ fn answer(stream: UnixStream, state: &mut Lemnis) -> std::io::Result<()> {
     (&stream).write_all(format!("{reply}\n").as_bytes())
 }
 
-fn describe(state: &Lemnis) -> Value {
+fn describe(state: &mut Lemnis) -> Value {
     let windows: Vec<Value> = state
         .windows
         .iter()
@@ -103,5 +103,6 @@ fn describe(state: &Lemnis) -> Value {
         "camera": {"x": c.x, "y": c.y, "zoom": c.zoom}, "moving": state.motion.busy(),
         "screen": {"width": a.width, "height": a.height}, "windows": windows,
         "pointer": {"x": p.x, "y": p.y}, "theme": state.theme.name,
+        "dock": state.describe_dock(), "shelf": state.describe_shelf(),
     })
 }

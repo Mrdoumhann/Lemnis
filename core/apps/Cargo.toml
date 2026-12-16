@@ -1,0 +1,12 @@
+[package]
+name = "lemnis-apps"
+description = "The apps there are on the computer: their names, icons, and how they are started"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+lemnis-pixels = { path = "../pixels" }
+# Only drawing: no text, no fonts, no pictures inside of pictures.
+resvg = { version = "0.51", default-features = false, features = ["svgz"] }

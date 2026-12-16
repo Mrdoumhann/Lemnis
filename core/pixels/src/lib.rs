@@ -2,11 +2,15 @@
 //! screen's, and made by rules and small tables: there are no picture files.
 
 pub mod bar;
+pub mod dock;
 pub mod font;
+pub mod icon;
+pub mod shelf;
+pub mod sheet;
 pub mod symbol;
 pub mod theme;
 
-pub use theme::Theme;
+pub use {sheet::Sheet, theme::Theme};
 
 /// A Lemnis pixel, in the canvas's units.
 pub const UNIT: i32 = 2;
@@ -46,6 +50,12 @@ impl Image {
         Self { width, height, pixels: vec![0; (width * height) as usize] }
     }
 
+    /// From 0xAARRGGBB, row by row.
+    pub fn from_pixels(width: i32, height: i32, pixels: Vec<u32>) -> Option<Self> {
+        let right = width > 0 && height > 0 && pixels.len() == (width * height) as usize;
+        right.then_some(Self { width, height, pixels })
+    }
+
     /// 0xAARRGGBB; nothing outside.
     pub fn at(&self, x: i32, y: i32) -> u32 {
         let inside = x >= 0 && y >= 0 && x < self.width && y < self.height;
@@ -69,6 +79,38 @@ impl Image {
 
     pub fn clear(&mut self, x: i32, y: i32, width: i32, height: i32) {
         self.paint(x, y, width, height, 0);
+    }
+
+    /// Another picture on it, but for where that is empty.
+    pub fn put(&mut self, other: &Self, x: i32, y: i32) {
+        for dy in 0..other.height {
+            for dx in 0..other.width {
+                let p = other.at(dx, dy);
+                if p >> 24 != 0 {
+                    self.fill(x + dx, y + dy, 1, 1, p & 0xff_ffff);
+                }
+            }
+        }
+    }
+
+    /// Dots that grow fewer along a length, for shades there are no colours
+    /// for: `t` is how many, from 0 to 1.
+    pub fn dotted(x: i32, y: i32, t: f32) -> bool {
+        const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+        (BAYER[(y & 3) as usize][(x & 3) as usize] as f32) / 16.0 < t
+    }
+
+    /// The mark of what is chosen: a line around, a square on each corner.
+    pub fn handles(&mut self, x: i32, y: i32, width: i32, height: i32, colour: Colour) {
+        self.fill(x, y, width, 1, colour);
+        self.fill(x, y + height - 1, width, 1, colour);
+        self.fill(x, y, 1, height, colour);
+        self.fill(x + width - 1, y, 1, height, colour);
+        for px in [x - 2, x + width - 3] {
+            for py in [y - 2, y + height - 3] {
+                self.fill(px, py, 5, 5, colour);
+            }
+        }
     }
 
     /// A box that leans to the right, as fast things do.

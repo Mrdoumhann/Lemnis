@@ -1,0 +1,233 @@
+//! The dock: the way to all apps, those kept in it and those open, and the
+//! time. A band along the edge of the screen, or a panel above it.
+
+use crate::{icon, mix, symbol, theme::Style, theme::CHOSEN, Image, Sheet, Theme};
+
+const TILE: i32 = 38;
+const CLOCK: i32 = 46;
+const ROW: i32 = 42;
+/// Above the row of the band: the name of the window in use.
+const NAME: i32 = 15;
+/// Below a panel.
+const MARGIN: i32 = 6;
+pub const BAND: u32 = 0x7d0b3f;
+pub const BLACK: u32 = 0x101017;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Spot {
+    /// Where all apps are opened from.
+    All,
+    App(usize),
+    /// Of the dock, but nothing to press.
+    None,
+}
+
+/// Where the dock is, in Lemnis pixels of the screen, and how many apps it has
+/// room for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Place {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub apps: usize,
+    /// Where the tiles begin, from its left.
+    row: i32,
+    top: i32,
+}
+
+/// How much of the bottom of the screen is the dock's.
+pub fn taken(theme: &Theme) -> i32 {
+    if theme.band() { NAME + ROW } else { ROW + MARGIN }
+}
+
+impl Place {
+    pub fn new(theme: &Theme, screen: (i32, i32), apps: usize) -> Self {
+        let room = (screen.0 - CLOCK - 16) / TILE - 1;
+        let apps = apps.min(room.max(0) as usize);
+        let row = (apps as i32 + 1) * TILE + 8 + CLOCK;
+        let y = screen.1 - taken(theme);
+        match theme.band() {
+            true => {
+                let side = (screen.0 - row) / 2;
+                Self { x: 0, y, width: screen.0, height: NAME + ROW, apps, row: side, top: NAME }
+            }
+            false => Self { x: (screen.0 - row) / 2, y, width: row, height: ROW, apps, row: 0, top: 0 },
+        }
+    }
+
+    fn tile(&self, index: usize) -> i32 {
+        self.row + 4 + index as i32 * TILE
+    }
+
+    /// The middle of a tile, on the screen; the first is for all apps.
+    pub fn middle(&self, index: usize) -> (i32, i32) {
+        (self.x + self.tile(index) + TILE / 2, self.y + self.top + ROW / 2)
+    }
+
+    /// What is at a point of the screen. None: it is not the dock's.
+    pub fn at(&self, x: f64, y: f64) -> Option<Spot> {
+        let (x, y) = (x - self.x as f64, y - self.y as f64);
+        if x < 0.0 || y < 0.0 || x >= self.width as f64 || y >= self.height as f64 {
+            return None;
+        }
+        let along = ((x - self.tile(0) as f64) / TILE as f64).floor();
+        if y < self.top as f64 || along < 0.0 || along > self.apps as f64 {
+            return Some(Spot::None);
+        }
+        Some(if along == 0.0 { Spot::All } else { Spot::App(along as usize - 1) })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tile<'a> {
+    pub icon: &'a Image,
+    pub open: bool,
+    pub in_use: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Look<'a> {
+    pub tiles: &'a [Tile<'a>],
+    pub hover: Option<Spot>,
+    /// Of the window in use, or of the app the pointer is on.
+    pub name: &'a str,
+    pub time: &'a str,
+    pub date: &'a str,
+}
+
+pub fn draw(theme: &Theme, place: &Place, look: &Look) -> Sheet {
+    let mut sheet = Sheet::new(theme, place.width, place.height);
+    let (w, band) = (place.width, theme.band());
+    let light = mix(theme.surface, 0xffffff, 0.8);
+    let (ink, dim, accent, line) = match band {
+        true => (0xffffff, 0xa9a6b8, mix(theme.accent, 0xffffff, 0.25), 0x4a4858),
+        false => (theme.text, theme.dim, theme.accent, theme.line),
+    };
+    let image = &mut sheet.image;
+    if band {
+        image.fill(0, NAME, w, ROW, BLACK);
+        for x in ((w / 2) % 20..w).step_by(20) {
+            image.fill(x, NAME, 1, ROW, 0x1f1f2b);
+        }
+        strip(image, 0, 0, w, NAME, 120.min(w / 4));
+    } else {
+        panel(image, theme);
+    }
+
+    let y = place.top + 4;
+    for index in 0..=place.apps {
+        let x = place.tile(index);
+        let spot = if index == 0 { Spot::All } else { Spot::App(index - 1) };
+        if look.hover == Some(spot) {
+            match (band, theme.style) {
+                (true, _) => image.handles(x + 1, y, 36, 34, CHOSEN),
+                (_, Style::Classic) => image.fill(x + 1, y - 1, 36, 36, light),
+                _ => image.fill(x + 1, y - 1, 36, 36, mix(theme.surface, theme.line, 0.35)),
+            }
+        }
+        if index == 0 {
+            symbol::draw_large(image, symbol::SEARCH, x + 9, y + 7, 2, accent);
+        } else if let Some(tile) = look.tiles.get(index - 1) {
+            image.put(tile.icon, x + (TILE - icon::SIZE) / 2, y + 1);
+            if tile.open {
+                let wide = if tile.in_use { 12 } else { 4 };
+                image.fill(x + (TILE - wide) / 2, y + 34, wide, 2, accent);
+            }
+        }
+    }
+    let x = place.tile(place.apps + 1) + 1;
+    image.fill(x, y + 1, 1, 32, line);
+    sheet.write(look.time, x + 4, y + 8, CLOCK - 6, true, ink);
+    sheet.write(look.date, x + 4, y + 21, CLOCK - 6, true, dim);
+    if band {
+        sheet.write(look.name, w / 4, 4, w / 2, true, 0xffffff);
+    }
+    sheet
+}
+
+/// A band of wine that goes out in dots at both ends.
+pub fn strip(image: &mut Image, x: i32, y: i32, width: i32, height: i32, fade: i32) {
+    image.fill(x, y, width, height, BAND);
+    for dx in 0..fade {
+        for dy in 0..height {
+            if !Image::dotted(dx, dy, dx as f32 / fade as f32) {
+                image.fill(x + dx, y + dy, 1, 1, BLACK);
+                image.fill(x + width - 1 - dx, y + dy, 1, 1, BLACK);
+            }
+        }
+    }
+}
+
+/// What floats is made on.
+fn panel(image: &mut Image, theme: &Theme) {
+    let (w, h) = (image.width, image.height);
+    let edge = if theme.style == Style::Console { theme.ink } else { theme.line };
+    image.fill(0, 0, w, h, edge);
+    image.fill(1, 1, w - 2, h - 2, theme.surface);
+    match theme.style {
+        Style::Console => {
+            image.fill(1, 1, w - 2, h - 2, theme.line);
+            image.fill(2, 2, w - 4, h - 4, theme.surface);
+        }
+        Style::Classic => {
+            image.fill(1, 1, w - 2, 1, mix(theme.surface, 0xffffff, 0.8));
+            image.fill(1, 1, 1, h - 2, mix(theme.surface, 0xffffff, 0.8));
+            image.fill(1, h - 2, w - 2, 1, mix(theme.line, theme.surface, 0.4));
+            image.fill(w - 2, 1, 1, h - 2, mix(theme.line, theme.surface, 0.4));
+        }
+        _ => {}
+    }
+    let steps: &[(i32, i32)] = match theme.corner {
+        0 => &[],
+        1 => &[(0, 0)],
+        _ => &[(0, 0), (1, 0), (0, 1)],
+    };
+    for (x, y) in steps {
+        for (x, y) in [(*x, *y), (w - 1 - x, *y), (*x, h - 1 - y), (w - 1 - x, h - 1 - y)] {
+            image.clear(x, y, 1, 1);
+        }
+    }
+    if theme.corner > 1 {
+        for (x, y) in [(1, 1), (w - 2, 1), (1, h - 2), (w - 2, h - 2)] {
+            image.fill(x, y, 1, 1, edge);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::THEMES;
+
+    #[test]
+    fn what_is_drawn_is_what_is_pressed() {
+        let icon = icon::draw(icon::Kind::Any);
+        let tiles = vec![Tile { icon: &icon, open: true, in_use: false }; 30];
+        for theme in &THEMES {
+            for (screen, count) in [((800, 450), 3), ((2560, 720), 8), ((320, 200), 30), ((90, 50), 2), ((800, 450), 0)] {
+                let place = Place::new(theme, screen, count);
+                assert!(place.x >= 0 || screen.0 < 100, "{}", theme.name);
+                assert!(place.y + place.height <= screen.1);
+                let look = |hover| Look { tiles: &tiles[..count], hover, name: "Name", time: "14:32", date: "16 Dec" };
+                let plain = draw(theme, &place, &look(None));
+                for index in 0..place.apps {
+                    let over = draw(theme, &place, &look(Some(Spot::App(index))));
+                    let middle = (place.x + place.tile(index + 1) + TILE / 2) as f64;
+                    let y = (place.y + place.top + 20) as f64;
+                    assert_eq!(place.at(middle, y), Some(Spot::App(index)));
+                    let changed = (0..place.width).filter(|x| {
+                        (place.top..place.height).any(|y| plain.image.at(*x, y) != over.image.at(*x, y))
+                    });
+                    for x in changed {
+                        // The mark's corners stand out a pixel or two.
+                        let near = [-2.0, 0.0, 2.0].map(|d| place.at((place.x + x) as f64 + 0.5 + d, y));
+                        assert!(near.contains(&Some(Spot::App(index))), "{} {x}", theme.name);
+                    }
+                }
+                assert_eq!(place.at(place.x as f64 - 1.0, place.y as f64 + 5.0), None);
+                assert_eq!(place.at(screen.0 as f64 / 2.0, place.y as f64 - 1.0), None);
+            }
+        }
+    }
+}

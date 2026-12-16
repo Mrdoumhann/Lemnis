@@ -2,13 +2,14 @@
 
 use std::{
     ffi::{OsStr, OsString},
+    path::Path,
     process::{Command, Stdio},
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use lemnis_canvas::{camera, place, Camera, Motion, Point, Rect};
-use lemnis_pixels::Theme;
+use lemnis_pixels::{dock, Theme, UNIT};
 use smithay::{
     backend::renderer::{element::Id, ImportMemWl},
     desktop::{PopupManager, Window, WindowSurfaceType},
@@ -50,6 +51,7 @@ use crate::{
     input::Input,
     render::Scene,
     settings,
+    ui::Ui,
 };
 
 /// Between windows placed beside each other.
@@ -147,6 +149,7 @@ pub struct Lemnis {
     pub output: Output,
     pub scene: Scene,
     pub theme: &'static Theme,
+    pub ui: Ui,
     pub dirty: bool,
 
     /// The lowest first.
@@ -212,6 +215,7 @@ impl Lemnis {
             output,
             scene,
             theme: settings::theme(),
+            ui: Ui::default(),
             dirty: true,
             windows: Vec::new(),
             focused: None,
@@ -250,10 +254,14 @@ impl Lemnis {
     }
 
     /// Open an app on the canvas, not on the desktop Lemnis runs in.
-    pub fn spawn<S: AsRef<OsStr>>(&mut self, command: &[S]) {
+    pub fn spawn<S: AsRef<OsStr>>(&mut self, command: &[S], folder: Option<&Path>) {
         self.children.retain_mut(|c| matches!(c.try_wait(), Ok(None)));
         let Some((program, args)) = command.split_first() else { return };
-        let child = Command::new(program)
+        let mut start = Command::new(program);
+        if let Some(folder) = folder {
+            start.current_dir(folder);
+        }
+        let child = start
             .args(args)
             .env("WAYLAND_DISPLAY", &self.socket)
             .env("XDG_SESSION_TYPE", "wayland")
@@ -278,6 +286,19 @@ impl Lemnis {
         Rect::new(0.0, 0.0, size.w / scale, size.h / scale)
     }
 
+    /// What the dock leaves of it.
+    pub fn room(&self) -> Rect {
+        let area = self.area();
+        let taken = (dock::taken(self.theme) * UNIT) as f64;
+        Rect::new(0.0, 0.0, area.width, (area.height - taken).max(1.0))
+    }
+
+    /// What a window has to itself: over the dock too, if it asked for all.
+    pub fn room_for(&self, window: &Window) -> Rect {
+        let all = self.placed(window).is_some_and(|p| p.fullscreen);
+        if all { self.area() } else { self.room() }
+    }
+
     pub fn scale(&self) -> f64 {
         self.output.current_scale().fractional_scale()
     }
@@ -295,13 +316,13 @@ impl Lemnis {
     pub fn show_all(&mut self) {
         let rects: Vec<Rect> = self.windows.iter().filter_map(Placed::rect).collect();
         if let Some(all) = Rect::around(&rects) {
-            self.fly(Camera::fitting(all, self.area(), MARGIN));
+            self.fly(Camera::fitting(all, self.room(), MARGIN));
         }
     }
 
     pub fn centre(&mut self, window: &Window) {
         if let Some(rect) = self.placed(window).and_then(Placed::rect) {
-            self.fly(Camera::for_window(rect, self.area(), 1.0));
+            self.fly(Camera::for_window(rect, self.room_for(window), 1.0));
         }
     }
 
@@ -404,7 +425,7 @@ impl Lemnis {
         } else {
             let occupied: Vec<Rect> = self.windows.iter().filter_map(Placed::rect).collect();
             if occupied.is_empty() {
-                let view = self.motion.destination(self.camera).rect_to_world(self.area());
+                let view = self.motion.destination(self.camera).rect_to_world(self.room());
                 self.home = Some(view.centre());
             }
             let home = self.home.unwrap_or_default();
@@ -421,8 +442,9 @@ impl Lemnis {
     pub fn reveal(&mut self, window: &Window) {
         let Some(rect) = self.placed(window).and_then(Placed::rect) else { return };
         let to = self.motion.destination(self.camera);
-        if camera::visible_share(to.rect_to_screen(rect), self.area()) < 0.99 {
-            self.fly(Camera::for_window(rect, self.area(), to.zoom));
+        let room = self.room_for(window);
+        if camera::visible_share(to.rect_to_screen(rect), room) < 0.99 {
+            self.fly(Camera::for_window(rect, room, to.zoom));
         }
     }
 
@@ -460,11 +482,12 @@ impl Lemnis {
 
     /// As big as the screen at 100%, and back.
     pub fn fill(&mut self, window: &Window, on: bool, state: xdg_toplevel::State) {
-        let area = self.area();
+        let all = on && state == xdg_toplevel::State::Fullscreen;
+        let area = if all { self.area() } else { self.room() };
         let Some(toplevel) = window.toplevel().cloned() else { return };
         let Some(p) = self.placed_mut(window) else { return };
         let current = p.at.map(|at| (at, p.window.geometry().size));
-        p.fullscreen = on && state == xdg_toplevel::State::Fullscreen;
+        p.fullscreen = all;
         // Before its first picture, what it asked for is all there is to go by.
         let asked = toplevel.with_pending_state(|s| s.decoration_mode) == Some(Decoration::ServerSide);
         let bar = if asked && !p.fullscreen { bar::HEIGHT } else { 0 };
@@ -496,6 +519,18 @@ impl Lemnis {
             let (y, height) = (at.y - bar, size.h + bar);
             let rect = Rect::new(at.x as f64, y as f64, size.w as f64, height as f64);
             self.fly(Camera::for_window(rect, area, 1.0));
+        }
+    }
+
+    /// The dock is as high as the theme has it: those that fill what it leaves
+    /// do so again.
+    pub fn refit(&mut self) {
+        let room = self.room();
+        for p in self.windows.iter().filter(|p| p.restore.is_some() && !p.fullscreen) {
+            let Some(toplevel) = p.window.toplevel() else { continue };
+            let size = (room.width as i32, room.height as i32 - p.bar_height());
+            toplevel.with_pending_state(|s| s.size = Some(size.into()));
+            toplevel.send_pending_configure();
         }
     }
 
