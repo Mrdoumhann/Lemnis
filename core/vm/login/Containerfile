@@ -1,0 +1,16 @@
+# Arch with GNOME's login screen, for core/vm/login.py: Lemnis is installed on
+# (it takes the bridge from lemnis-vm: core/vm/build.sh first)
+# it as a package and started from there, with the libraries of today.
+FROM docker.io/archlinux/archlinux:latest
+RUN pacman -Syu --noconfirm --needed linux mkinitcpio gdm gnome-keyring socat alacritty \
+        libinput mesa seatd xdg-desktop-portal-gtk ttf-dejavu \
+    && pacman -Scc --noconfirm
+RUN sed -i 's/^MODULES=.*/MODULES=(virtio_blk virtio_pci ext4 bochs)/; s/ autodetect//; s/ microcode//' /etc/mkinitcpio.conf \
+    && mkinitcpio -k "$(ls /usr/lib/modules)" -g /boot/lemnis-initrd \
+    && cp "/usr/lib/modules/$(ls /usr/lib/modules)/vmlinuz" /boot/lemnis-kernel && chmod a+r /boot/lemnis-*
+RUN useradd -m tester && echo tester:tester | chpasswd && passwd -d root
+COPY --from=localhost/lemnis-vm /usr/local/bin/lemnis-bridge /usr/local/bin/
+COPY --from=localhost/lemnis-vm /etc/systemd/system/lemnis-bridge.service /etc/systemd/system/
+RUN mkdir -p /opt/lemnis && echo 'lemnis /opt/lemnis 9p trans=virtio,version=9p2000.L,ro,nofail 0 0' > /etc/fstab \
+    && systemctl enable gdm lemnis-bridge && systemctl set-default graphical.target \
+    && systemctl mask systemd-firstboot systemd-networkd-wait-online

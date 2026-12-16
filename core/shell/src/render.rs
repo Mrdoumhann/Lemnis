@@ -22,14 +22,18 @@ use smithay::{
     input::pointer::{CursorIcon, CursorImageAttributes, CursorImageStatus},
     output::Output,
     utils::{IsAlive, Logical, Physical, Point, Rectangle, Scale, Transform},
-    wayland::compositor::with_states,
+    wayland::{compositor::with_states, shell::xdg::XdgToplevelSurfaceData},
 };
 
-use crate::state::Lemnis;
+use crate::{
+    bar::{Bar, Look, Part},
+    state::Lemnis,
+};
 
 smithay::backend::renderer::element::render_elements! {
     pub Element<=GlesRenderer>;
     Window=RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
+    Bar=RescaleRenderElement<MemoryRenderBufferRenderElement<GlesRenderer>>,
     Pointer=WaylandSurfaceRenderElement<GlesRenderer>,
     Shape=PixelShaderElement,
     Named=MemoryRenderBufferRenderElement<GlesRenderer>,
@@ -194,6 +198,26 @@ impl Lemnis {
         true
     }
 
+    fn update_bars(&mut self) {
+        let scale = self.scale();
+        for p in self.windows.iter_mut().filter(|p| p.at.is_some() && p.bar_height() > 0) {
+            let title = with_states(p.surface(), |states| {
+                let data = states.data_map.get::<XdgToplevelSurfaceData>()?.lock().ok()?;
+                data.title.clone().or(data.app_id.clone())
+            });
+            let hover = self.input.hover.as_ref().filter(|(w, _)| *w == p.window).map(|(_, part)| *part);
+            let look = Look {
+                title: title.unwrap_or_default(),
+                width: p.window.geometry().size.w,
+                scale,
+                in_use: self.focused.as_ref() == Some(&p.window),
+                filled: p.restore.is_some(),
+                hover: hover.filter(|part| matches!(part, Part::Close | Part::Fill)),
+            };
+            Bar::keep(&mut p.bar, look);
+        }
+    }
+
     pub fn draw(&mut self) {
         self.step();
         self.dirty = false;
@@ -226,6 +250,7 @@ impl Lemnis {
             _ => None,
         };
 
+        self.update_bars();
         let (windows, focused) = (&self.windows, &self.focused);
         let (grid, around) = (self.scene.grid.clone(), self.scene.ring.clone());
         self.backend.show(&mut self.scene.damage, |renderer| {
@@ -268,6 +293,22 @@ impl Lemnis {
                 elements.extend(parts.into_iter().map(|e| {
                     Element::Window(RescaleRenderElement::from_element(e, Point::default(), zoom))
                 }));
+                if let Some(bar) = p.bar.as_ref().filter(|_| p.bar_height() > 0) {
+                    let corner = Point::<f64, Logical>::from((
+                        at.x as f64 - camera.x,
+                        (at.y - p.bar_height()) as f64 - camera.y,
+                    ));
+                    let drawn = MemoryRenderBufferRenderElement::from_buffer(
+                        renderer, corner.to_physical(scale).to_i32_round::<i32>().to_f64(),
+                        &bar.picture, None, None, Some(bar.size.into()), Kind::Unspecified,
+                    );
+                    match drawn {
+                        Ok(e) => elements.push(Element::Bar(
+                            RescaleRenderElement::from_element(e, Point::default(), zoom),
+                        )),
+                        Err(e) => tracing::warn!("a title bar is not drawn: {e}"),
+                    }
+                }
             }
             elements.push(grid.into());
             elements

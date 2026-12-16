@@ -1,0 +1,26 @@
+# Lemnis as a package, from this folder: core/install.sh
+pkgname=lemnis
+pkgver=0.1.0
+pkgrel=${LEMNIS_BUILD:-1}
+pkgdesc='A Wayland desktop that is an endless canvas'
+arch=(x86_64)
+url=https://github.com/Mrdoumhann/Lemnis
+license=(GPL-3.0-only)
+depends=(libinput mesa seatd libxkbcommon wayland systemd dbus
+         pango cairo xdg-desktop-portal xdg-desktop-portal-gtk alacritty)
+options=(!debug !strip)
+
+build() {
+    cd "$startdir/.."
+    cargo build --release --locked --features lemnis-shell/screen --target-dir target/screen
+}
+
+package() {
+    cd "$startdir/.."
+    install -Dm755 target/screen/release/lemnis -t "$pkgdir/usr/bin"
+    install -Dm755 session/lemnis-session -t "$pkgdir/usr/bin"
+    install -Dm644 layout.sh -t "$pkgdir/usr/lib/lemnis"
+    install -Dm644 session/lemnis.target -t "$pkgdir/usr/lib/systemd/user"
+    install -Dm644 session/lemnis.desktop -t "$pkgdir/usr/share/wayland-sessions"
+    install -Dm644 session/lemnis-portals.conf -t "$pkgdir/usr/share/xdg-desktop-portal"
+}

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Lemnis
+Comment=A desktop that is an endless canvas
+Exec=/usr/bin/lemnis-session
+TryExec=/usr/bin/lemnis
+Type=Application
+DesktopNames=Lemnis

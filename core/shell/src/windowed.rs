@@ -16,7 +16,7 @@ use smithay::{
     wayland::dmabuf::{DmabufFeedbackBuilder, DmabufState},
 };
 
-use crate::{backend::Backend, render::Scene, state::Lemnis};
+use crate::{backend::Backend, ending::Why, render::Scene, state::Lemnis};
 
 pub fn start(
     event_loop: &EventLoop<'static, Lemnis>,
@@ -76,7 +76,7 @@ pub fn start(
         }
         WinitEvent::Input(event) => state.handle_input(event),
         WinitEvent::Redraw => state.draw(),
-        WinitEvent::CloseRequested => state.signal.stop(),
+        WinitEvent::CloseRequested => state.end(Why::Told),
         WinitEvent::Focus(_) => {}
     })?;
     Ok(state)

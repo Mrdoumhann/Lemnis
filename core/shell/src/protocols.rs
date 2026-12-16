@@ -92,6 +92,10 @@ impl CompositorHandler for Lemnis {
                         if !toplevel.is_initial_configure_sent() {
                             toplevel.send_configure();
                         }
+                        let mode = toplevel.current_state().decoration_mode;
+                        if let Some(p) = self.placed_mut(&window) {
+                            p.barred = mode == Some(Mode::ServerSide);
+                        }
                     }
                     self.arrive(&window);
                     self.keep_anchor(&window);
@@ -163,6 +167,9 @@ impl XdgShellHandler for Lemnis {
             restore: None,
             anchor: None,
             entered: false,
+            barred: false,
+            fullscreen: false,
+            bar: None,
         });
     }
 
@@ -192,6 +199,10 @@ impl XdgShellHandler for Lemnis {
                 self.begin_resize(window, Edges::from(edges), pressed);
             }
         }
+    }
+
+    fn title_changed(&mut self, _: ToplevelSurface) {
+        self.dirty = true;
     }
 
     fn maximize_request(&mut self, surface: ToplevelSurface) {
@@ -292,20 +303,21 @@ impl Lemnis {
 }
 
 impl XdgDecorationHandler for Lemnis {
-    // Apps draw their own title bars for now.
+    // An app that asks who draws the title bar is given one, unless it would
+    // rather draw its own.
     fn new_decoration(&mut self, toplevel: ToplevelSurface) {
-        toplevel.with_pending_state(|s| s.decoration_mode = Some(Mode::ClientSide));
+        toplevel.with_pending_state(|s| s.decoration_mode = Some(Mode::ServerSide));
     }
 
-    fn request_mode(&mut self, toplevel: ToplevelSurface, _: Mode) {
-        toplevel.with_pending_state(|s| s.decoration_mode = Some(Mode::ClientSide));
+    fn request_mode(&mut self, toplevel: ToplevelSurface, mode: Mode) {
+        toplevel.with_pending_state(|s| s.decoration_mode = Some(mode));
         if toplevel.is_initial_configure_sent() {
             toplevel.send_configure();
         }
     }
 
     fn unset_mode(&mut self, toplevel: ToplevelSurface) {
-        self.request_mode(toplevel, Mode::ClientSide);
+        self.request_mode(toplevel, Mode::ServerSide);
     }
 }
 

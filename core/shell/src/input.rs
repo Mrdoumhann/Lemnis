@@ -17,7 +17,7 @@ use smithay::{
     desktop::{PopupManager, Window},
     input::{
         keyboard::{keysyms as key, FilterResult, ModifiersState},
-        pointer::{AxisFrame, ButtonEvent, MotionEvent},
+        pointer::{AxisFrame, ButtonEvent, CursorIcon, CursorImageStatus, MotionEvent},
     },
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::{ResizeEdge, State},
@@ -27,12 +27,17 @@ use smithay::{
     wayland::{compositor::with_states, shell::xdg::SurfaceCachedState},
 };
 
-use crate::state::{Anchor, Lemnis};
+use crate::{
+    bar::Part,
+    ending::Why,
+    state::{Anchor, Hit, Lemnis},
+};
 
 const LEFT: u32 = 0x110;
 const RIGHT: u32 = 0x111;
 const MIDDLE: u32 = 0x112;
 const CLICK: Duration = Duration::from_millis(250);
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const CLICK_PX: f64 = 8.0;
 /// Zoom for one notch of the wheel.
 const NOTCH: f64 = 1.15;
@@ -45,7 +50,7 @@ pub enum Modifier {
     Super,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Edges {
     pub left: bool,
     pub right: bool,
@@ -73,6 +78,14 @@ pub struct Input {
     drag: Option<(Drag, u32)>,
     /// The app saw the press that became this drag.
     from_app: bool,
+    /// It began on the title bar, so letting go at once is not a way there.
+    from_bar: bool,
+    /// The part of a frame the pointer is on.
+    pub hover: Option<(Window, Part)>,
+    /// The button of a title bar that is held down.
+    armed: Option<(Window, Part)>,
+    /// The last press on a title bar, for the second of a double click.
+    last_press: Option<(Window, Instant)>,
     /// Keys Lemnis took; their release is not for the app either.
     taken: HashSet<Keycode>,
 }
@@ -91,11 +104,18 @@ impl Input {
             pointer: Point::default(),
             drag: None,
             from_app: false,
+            from_bar: false,
+            hover: None,
+            armed: None,
+            last_press: None,
             taken: HashSet::new(),
         }
     }
 
     pub fn forget(&mut self, gone: &Window) {
+        self.hover.take_if(|(w, _)| w == gone);
+        self.armed.take_if(|(w, _)| w == gone);
+        self.last_press.take_if(|(w, _)| w == gone);
         if let Some((Drag::Move { window, .. } | Drag::Resize { window, .. }, _)) = &self.drag {
             if window == gone {
                 self.drag = None;
@@ -237,7 +257,7 @@ impl Lemnis {
                 let terminal = std::env::var("LEMNIS_TERMINAL").unwrap_or_else(|_| "alacritty".into());
                 self.spawn(&[terminal]);
             }
-            Action::Quit => self.signal.stop(),
+            Action::Quit => self.end(Why::Asked),
             #[cfg(feature = "screen")]
             Action::Switch(vt) => {
                 if let crate::backend::Backend::Screen(screen) = &mut self.backend {
@@ -251,8 +271,7 @@ impl Lemnis {
             }
             Action::Fill => {
                 if let Some(window) = self.focused.clone() {
-                    let on = self.placed(&window).is_some_and(|p| p.restore.is_none());
-                    self.fill(&window, on, State::Maximized);
+                    self.toggle_fill(&window);
                 }
             }
             Action::ShowAll => self.show_all(),
@@ -304,16 +323,28 @@ impl Lemnis {
     pub fn refresh_pointer(&mut self) {
         let Some(pointer) = self.seat.get_pointer() else { return };
         let at = self.camera.to_world(self.input.pointer);
-        let under = match self.input.drag {
-            Some(_) => None,
-            None => self.under(at).map(|(_, surface, origin)| (surface, origin)),
+        let hit = if self.input.drag.is_some() { None } else { self.hit(at) };
+        let (under, part) = match hit {
+            Some(Hit::App(_, surface, origin)) => (Some((surface, origin)), None),
+            // Not while an app holds the pointer, or has a menu open.
+            Some(Hit::Bar(window, part)) if !pointer.is_grabbed() => (None, Some((window, part))),
+            _ => (None, None),
         };
         let event =
             MotionEvent { location: (at.x, at.y).into(), serial: Self::serial(), time: self.now() };
         pointer.motion(self, under.clone(), &event);
         pointer.frame(self);
         if under.is_none() && !pointer.is_grabbed() {
-            self.show_cursor(smithay::input::pointer::CursorImageStatus::default_named());
+            // While a side is dragged, the pointer stays as it was on it.
+            let icon = match &self.input.drag {
+                Some((Drag::Resize { edges, .. }, _)) => Part::Edge(*edges).cursor(),
+                _ => part.as_ref().map_or(CursorIcon::Default, |(_, part)| part.cursor()),
+            };
+            self.show_cursor(CursorImageStatus::Named(icon));
+        }
+        if self.input.hover != part {
+            self.input.hover = part;
+            self.dirty = true;
         }
     }
 
@@ -346,7 +377,8 @@ impl Lemnis {
                 let width = rect.width + if edges.left { -dx } else if edges.right { dx } else { 0.0 };
                 let height = rect.height + if edges.top { -dy } else if edges.bottom { dy } else { 0.0 };
                 let window = window.clone();
-                Self::ask_size(&window, width, height, true);
+                let bar = self.placed(&window).map_or(0, |p| p.bar_height());
+                Self::ask_size(&window, width, height - bar as f64, true);
             }
             None => {}
         }
@@ -385,6 +417,17 @@ impl Lemnis {
                 }
                 return;
             }
+            if button == LEFT {
+                if let Some(armed) = self.input.armed.take() {
+                    if self.input.hover.as_ref() == Some(&armed) {
+                        match armed.1 {
+                            Part::Close => self.close(&armed.0),
+                            _ => self.toggle_fill(&armed.0),
+                        }
+                    }
+                    return;
+                }
+            }
         } else if self.input.drag.is_some() {
             return;
         } else {
@@ -392,6 +435,12 @@ impl Lemnis {
             let under = self.under(at);
             // An open menu closes by a press anywhere; that is its own affair.
             let menu = pointer.is_grabbed();
+            if !menu {
+                if let Some(Hit::Bar(window, part)) = self.hit(at) {
+                    self.press_bar(window, part, button, at);
+                    return;
+                }
+            }
             if under.is_some() || menu {
                 self.motion.stop();
             }
@@ -403,13 +452,7 @@ impl Lemnis {
                 }
                 Some((window, ..)) if self.modifier_held() && button == RIGHT && !menu => {
                     self.focus(Some(window.clone()));
-                    if let Some(r) = self.placed(window).and_then(|p| p.rect()) {
-                        // The corner nearest to the pointer.
-                        let c = r.centre();
-                        let (left, top) = (at.x < c.x, at.y < c.y);
-                        let edges = Edges { left, right: !left, top, bottom: !top };
-                        self.begin_resize(window.clone(), edges, None);
-                    }
+                    self.resize_nearest(window, at);
                     return;
                 }
                 Some((window, ..)) if !menu => self.focus(Some(window.clone())),
@@ -434,6 +477,50 @@ impl Lemnis {
         }
     }
 
+    /// By the corner nearest to the pointer.
+    fn resize_nearest(&mut self, window: &Window, at: Point) {
+        if let Some(r) = self.placed(window).and_then(|p| p.rect()) {
+            let c = r.centre();
+            let (left, top) = (at.x < c.x, at.y < c.y);
+            let edges = Edges { left, right: !left, top, bottom: !top };
+            self.begin_resize(window.clone(), edges, None);
+        }
+    }
+
+    /// A press on the frame Lemnis drew for a window.
+    fn press_bar(&mut self, window: Window, part: Part, button: u32, at: Point) {
+        self.motion.stop();
+        self.focus(Some(window.clone()));
+        let before = self.input.last_press.take();
+        match (button, part) {
+            (LEFT, _) if self.modifier_held() => self.begin_move(window, None),
+            (RIGHT, _) if self.modifier_held() => self.resize_nearest(&window, at),
+            (LEFT, Part::Title) => {
+                if before.is_some_and(|(w, t)| w == window && t.elapsed() < DOUBLE_CLICK) {
+                    self.toggle_fill(&window);
+                    return;
+                }
+                self.input.last_press = Some((window.clone(), Instant::now()));
+                self.begin_move(window, None);
+                self.input.from_bar = true;
+            }
+            (LEFT, Part::Edge(edges)) => {
+                self.begin_resize(window, edges, None);
+                // Let go by the button it was taken with.
+                if let Some((_, with)) = &mut self.input.drag {
+                    *with = LEFT;
+                }
+            }
+            (LEFT, Part::Close | Part::Fill) => self.input.armed = Some((window, part)),
+            _ => {}
+        }
+    }
+
+    fn toggle_fill(&mut self, window: &Window) {
+        let on = self.placed(window).is_some_and(|p| p.restore.is_none());
+        self.fill(window, on, State::Maximized);
+    }
+
     /// The press an app was given becomes a drag of its window. Where it was
     /// pressed: an app waits for a few pixels before it asks, and those count.
     pub fn take_from_app(&mut self, serial: Serial) -> Option<Point> {
@@ -451,6 +538,7 @@ impl Lemnis {
         let offset = Point { x: from.x - was.x as f64, y: from.y - was.y as f64 };
         let from = self.input.pointer;
         self.input.from_app = from_app;
+        self.input.from_bar = false;
         self.input.drag = Some((Drag::Move { window, offset, from, start: Instant::now(), was }, LEFT));
         self.pointer_moved();
     }
@@ -491,7 +579,7 @@ impl Lemnis {
                 let p = self.input.pointer;
                 let still = (p.x - from.x).hypot(p.y - from.y) < CLICK_PX;
                 // The modifier and a click: to that window.
-                if !self.input.from_app && still && start.elapsed() < CLICK {
+                if !self.input.from_app && !self.input.from_bar && still && start.elapsed() < CLICK {
                     if let Some(p) = self.placed_mut(&window) {
                         p.at = Some(was);
                     }

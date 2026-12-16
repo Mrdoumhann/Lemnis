@@ -163,9 +163,21 @@ def use():
     again = alike(here, picture('replugged'))
     check('plugged in again, the picture is back', again < 0.01, f'{again:.2%} differs')
 
+    # One that asks about what is not saved, and so does not close yet.
+    pc.run("""echo 'import Gtk from "gi://Gtk?version=4.0"; import GLib from "gi://GLib"; Gtk.init();
+        const w = new Gtk.Window({title: "Unsaved"}); w.connect("close-request", () => true); w.present();
+        new GLib.MainLoop(null, false).run();' | tr -d '\\n' > /tmp/unsaved.js""".replace('\n', ' '))
+    pc.start('gjs', '-m', '/tmp/unsaved.js')
+    check('an app that will not close is opened', bool(until(lambda: window('Unsaved'), 15)))
+    pc.keys('ctrl', 'alt', 'backspace')
+    time.sleep(6.5)
+    left = [w['title'] for w in pc.state()['windows']]
+    check('Ctrl+Alt+Backspace closes the others and stays for it', left == ['Unsaved'], left)
+    pc.keys('ctrl', 'alt', 'backspace')
+    time.sleep(0.5)
     pc.keys('ctrl', 'alt', 'backspace')
     ended = until(lambda: 'lemnis ended: 0' in pc.run('cat /tmp/lemnis.log'))
-    check('Ctrl+Alt+Backspace ends it', bool(ended))
+    check('pressed twice, it ends all the same', bool(ended))
     time.sleep(1)
     check('its apps end too', pc.run('pgrep -x foot') == '')
     log = pc.run('cat /tmp/lemnis.log')
@@ -176,6 +188,76 @@ def use():
     check('no errors, the end included', not bad, ' | '.join(bad[:4]))
     left = picture('ended')
     check('and the text terminal is back', alike(here, left) > 0.05)
+
+
+def bars():
+    """The title bar Lemnis draws: foot leaves it to the desktop."""
+    until(pc.state, 30)
+    pc.start('foot', '-T', 'Barred')
+    until(lambda: pc.state()['windows'], 15)
+    pc.rested()
+    one = lambda: pc.state()['windows'][0]
+    check('the title bar is Lemnis\'s', one()['bar'] == 32)
+
+    def on(x, y):
+        """A point of the window, from its top left, or its right and bottom if negative."""
+        s = pc.state()
+        w = s['windows'][0]
+        px = w['x'] + (x if x >= 0 else w['width'] + x) - s['camera']['x']
+        py = w['y'] + (y if y >= 0 else w['height'] + y) - s['camera']['y']
+        return px, py
+
+    w = one()
+    pc.drag(on(200, 16), tuple(a + b for a, b in zip(on(200, 16), (90, 60))))
+    v = one()
+    check('its title bar moves a window', near(v['x'] - w['x'], 90) and near(v['y'] - w['y'], 60))
+    camera = pc.rested()['camera']
+    pc.to(*on(200, 16))
+    pc.click()
+    time.sleep(0.6)
+    check('a click on it moves nothing', pc.rested()['camera'] == camera and one()['x'] == v['x'])
+
+    start = on(-1, 200)
+    start = (start[0] + 4, start[1])
+    pc.drag(start, (start[0] + 120, start[1]))
+    pc.rested()
+    r = one()
+    check('its edge makes it wider', near(r['width'] - v['width'], 120, 12) and r['x'] == v['x'] and r['height'] == v['height'],
+          f"{v['width']:.0f} → {r['width']:.0f}")
+
+    pc.to(*on(200, 16))
+    pc.click()
+    pc.click()
+    s = pc.rested()
+    check('a double click fills the screen', near(one()['width'], 1600, 12) and near(one()['height'], 900, 24)
+          and near(s['camera']['y'], one()['y'], 12), one())
+    pc.to(*on(-44, 16))
+    time.sleep(0.3)
+    pc.shot('bar')
+    pc.click()
+    pc.rested()
+    check('its button brings it back', near(one()['width'], r['width']) and near(one()['height'], r['height']), one())
+
+    pc.to(*on(-16, 16))
+    pc.button(True)
+    pc.to(*on(200, 16))
+    pc.button(False)
+    time.sleep(0.5)
+    check('let go elsewhere, the close button does nothing', len(pc.state()['windows']) == 1)
+    pc.to(*on(-16, 16))
+    pc.click()
+    check('and pressed, it closes', bool(until(lambda: not pc.state()['windows'], 5)))
+
+
+def told():
+    """The system ends it, as when the computer is turned off."""
+    until(pc.state, 30)
+    pc.start('foot', 'bash', '-c', '"trap \'echo saved > /tmp/saved; exit\' HUP; while :; do sleep 0.1; done"')
+    until(lambda: pc.state()['windows'], 15)
+    time.sleep(1)
+    pc.run('pkill -TERM -x lemnis')
+    check('told to end, it ends as it should', bool(until(lambda: 'lemnis ended: 0' in pc.run('cat /tmp/lemnis.log'), 8)))
+    check('and its apps had time to save', 'saved' in pc.run('cat /tmp/saved'))
 
 
 def crash():
@@ -192,8 +274,8 @@ def crash():
     check('where one can write', pc.run('ls ~/x 2>&1').strip().endswith('/x') and 'No such' not in pc.run('ls ~/x 2>&1'))
 
 
-signal.alarm(240)
-for part in (use, crash):
+signal.alarm(360)
+for part in (use, bars, told, crash):
     pc = Computer()
     try:
         part()

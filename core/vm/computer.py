@@ -4,15 +4,16 @@ import json, pathlib, socket, subprocess, time
 OUT = pathlib.Path(__file__).resolve().parent.parent / 'target/vm'
 
 
-def arguments(width, height, name='', display='none', screen=None, more=''):
-    """QEMU's, for a computer whose own files begin with that name."""
+def arguments(width, height, name='', display='none', screen=None, more='', disk=OUT):
+    """QEMU's, for a computer whose own files begin with that name; `disk`: the
+    folder of what it starts from."""
     screen = screen or f'bochs-display,edid=on,xres={width},yres={height},vgamem=64M'
     return [
         'qemu-system-x86_64', '-enable-kvm', '-cpu', 'host', '-smp', '4', '-m', '3G',
         '-nodefaults', '-no-user-config', '-display', display, '-nic', 'none',
-        '-kernel', f'{OUT}/lemnis-kernel', '-initrd', f'{OUT}/lemnis-initrd',
+        '-kernel', f'{disk}/lemnis-kernel', '-initrd', f'{disk}/lemnis-initrd',
         '-append', f'root=LABEL=lemnis rw console=ttyS0 quiet selinux=0 audit=0 {more}',
-        '-drive', f'file={OUT}/disk.img,format=raw,if=virtio,snapshot=on',
+        '-drive', f'file={disk}/disk.img,format=raw,if=virtio,snapshot=on',
         '-virtfs', f'local,path={OUT}/share,mount_tag=lemnis,security_model=none,readonly=on',
         '-device', screen,
         '-device', 'qemu-xhci', '-device', 'usb-kbd',

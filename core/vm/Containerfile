@@ -5,7 +5,7 @@ RUN dnf -y install --setopt=install_weak_deps=False \
         kernel-core kernel-modules dracut e2fsprogs systemd systemd-udev systemd-pam \
         dbus-broker polkit util-linux passwd procps-ng socat \
         cargo gcc pkgconf-pkg-config libseat-devel libinput-devel mesa-libgbm-devel \
-        systemd-devel libxkbcommon-devel wayland-devel \
+        systemd-devel libxkbcommon-devel wayland-devel pango-devel cairo-gobject-devel \
         mesa-dri-drivers mesa-libEGL mesa-libGLES libseat libinput \
         foot gnome-text-editor gjs gtk4 libadwaita \
         adwaita-cursor-theme adwaita-icon-theme adwaita-sans-fonts adwaita-mono-fonts \

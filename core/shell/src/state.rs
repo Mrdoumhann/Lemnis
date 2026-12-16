@@ -14,8 +14,11 @@ use smithay::{
     input::{pointer::CursorImageStatus, Seat, SeatState},
     output::Output,
     reexports::{
-        calloop::{generic::Generic, EventLoop, Interest, LoopSignal, Mode, PostAction},
-        wayland_protocols::xdg::shell::server::xdg_toplevel,
+        calloop::{generic::Generic, EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction},
+        wayland_protocols::xdg::{
+            decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as Decoration,
+            shell::server::xdg_toplevel,
+        },
         wayland_server::{
             backend::{ClientData, ClientId, DisconnectReason},
             protocol::wl_surface::WlSurface,
@@ -39,7 +42,13 @@ use smithay::{
     },
 };
 
-use crate::{backend::Backend, input::Input, render::Scene};
+use crate::{
+    bar::{self, Bar, Part},
+    backend::Backend,
+    ending::Ending,
+    input::Input,
+    render::Scene,
+};
 
 /// Between windows placed beside each other.
 const GAP: f64 = 24.0;
@@ -55,6 +64,10 @@ pub struct Placed {
     /// While its left or top side is resized: the side that stays.
     pub anchor: Option<Anchor>,
     pub entered: bool,
+    /// Its title bar is Lemnis's.
+    pub barred: bool,
+    pub fullscreen: bool,
+    pub bar: Option<Bar>,
 }
 
 #[derive(Clone, Copy)]
@@ -66,15 +79,30 @@ pub struct Anchor {
 }
 
 impl Placed {
+    /// The whole frame, with the title bar, if it is Lemnis's, above `at`.
     pub fn rect(&self) -> Option<Rect> {
         let at = self.at?;
         let size = self.window.geometry().size;
-        Some(Rect::new(at.x as f64, at.y as f64, size.w as f64, size.h as f64))
+        let bar = self.bar_height();
+        Some(Rect::new(at.x as f64, (at.y - bar) as f64, size.w as f64, (size.h + bar) as f64))
+    }
+
+    pub fn bar_height(&self) -> i32 {
+        if self.barred && !self.fullscreen { bar::HEIGHT } else { 0 }
+    }
+
+    pub fn part_at(&self, at: Point, zoom: f64) -> Option<Part> {
+        (self.bar_height() > 0).then(|| bar::part_at(self.rect()?, at, zoom)).flatten()
     }
 
     pub fn surface(&self) -> &WlSurface {
         self.window.toplevel().expect("only Wayland windows are made").wl_surface()
     }
+}
+
+pub enum Hit {
+    App(Window, WlSurface, Spot<f64, Logical>),
+    Bar(Window, Part),
 }
 
 /// The protocols spoken with apps.
@@ -101,6 +129,8 @@ pub struct Lemnis {
     pub display: DisplayHandle,
     pub socket: OsString,
     pub signal: LoopSignal,
+    pub handle: LoopHandle<'static, Self>,
+    pub ending: Option<Ending>,
     pub start: Instant,
     pub protocols: Protocols,
     pub popups: PopupManager,
@@ -164,6 +194,8 @@ impl Lemnis {
             display: dh,
             socket,
             signal: event_loop.get_signal(),
+            handle: event_loop.handle(),
+            ending: None,
             start: Instant::now(),
             protocols,
             popups: PopupManager::default(),
@@ -299,13 +331,24 @@ impl Lemnis {
     /// The window at a point of the canvas, what it shows there, and where
     /// that begins.
     pub fn under(&self, at: Point) -> Option<(Window, WlSurface, Spot<f64, Logical>)> {
-        let at = Spot::<f64, Logical>::from((at.x, at.y));
+        match self.hit(at)? {
+            Hit::App(window, surface, origin) => Some((window, surface, origin)),
+            Hit::Bar(..) => None,
+        }
+    }
+
+    /// The topmost at a point of the canvas: an app, or the frame Lemnis drew.
+    pub fn hit(&self, point: Point) -> Option<Hit> {
+        let at = Spot::<f64, Logical>::from((point.x, point.y));
         self.windows.iter().rev().find_map(|p| {
             // From the frame to where the app's drawing begins, shadow and all.
             let origin = p.at? - p.window.geometry().loc;
-            let (surface, inside) =
-                p.window.surface_under(at - origin.to_f64(), WindowSurfaceType::ALL)?;
-            Some((p.window.clone(), surface, (origin + inside).to_f64()))
+            if let Some((surface, inside)) =
+                p.window.surface_under(at - origin.to_f64(), WindowSurfaceType::ALL)
+            {
+                return Some(Hit::App(p.window.clone(), surface, (origin + inside).to_f64()));
+            }
+            Some(Hit::Bar(p.window.clone(), p.part_at(point, self.camera.zoom)?))
         })
     }
 
@@ -342,7 +385,8 @@ impl Lemnis {
         if self.windows[index].at.is_some() || size.w <= 0 || size.h <= 0 {
             return;
         }
-        let (width, height) = (size.w as f64, size.h as f64);
+        let bar = self.windows[index].bar_height();
+        let (width, height) = (size.w as f64, (size.h + bar) as f64);
         let parent = window
             .toplevel()
             .and_then(|t| t.parent())
@@ -361,7 +405,7 @@ impl Lemnis {
             let near = self.focused.as_ref().and_then(|w| self.placed(w)).and_then(Placed::rect);
             place::cluster_spot(&occupied, (width, height), home, near, GAP)
         };
-        self.windows[index].at = Some((at.x.round() as i32, at.y.round() as i32).into());
+        self.windows[index].at = Some((at.x.round() as i32, at.y.round() as i32 + bar).into());
         self.focus(Some(window.clone()));
         self.reveal(window);
         self.refresh_pointer();
@@ -414,9 +458,13 @@ impl Lemnis {
         let Some(toplevel) = window.toplevel().cloned() else { return };
         let Some(p) = self.placed_mut(window) else { return };
         let current = p.at.map(|at| (at, p.window.geometry().size));
+        p.fullscreen = on && state == xdg_toplevel::State::Fullscreen;
+        // Before its first picture, what it asked for is all there is to go by.
+        let asked = toplevel.with_pending_state(|s| s.decoration_mode) == Some(Decoration::ServerSide);
+        let bar = if asked && !p.fullscreen { bar::HEIGHT } else { 0 };
         let size = if on {
             p.restore = p.restore.or(current);
-            Some((area.width as i32, area.height as i32).into())
+            Some((area.width as i32, area.height as i32 - bar).into())
         } else {
             let before = p.restore.take();
             if let Some((at, _)) = before {
@@ -439,7 +487,8 @@ impl Lemnis {
             toplevel.send_configure();
         }
         if let (Some(at), Some(size)) = (at, size) {
-            let rect = Rect::new(at.x as f64, at.y as f64, size.w as f64, size.h as f64);
+            let (y, height) = (at.y - bar, size.h + bar);
+            let rect = Rect::new(at.x as f64, y as f64, size.w as f64, height as f64);
             self.fly(Camera::for_window(rect, area, 1.0));
         }
     }
@@ -454,6 +503,7 @@ impl Lemnis {
     pub fn after_events(&mut self) {
         self.windows.retain(|p| p.window.alive());
         self.popups.cleanup();
+        self.end_if_empty();
         if (self.dirty || self.motion.busy()) && self.backend.ready() {
             self.draw();
         }

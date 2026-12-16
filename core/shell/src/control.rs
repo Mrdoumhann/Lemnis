@@ -84,7 +84,7 @@ fn describe(state: &Lemnis) -> Value {
             Some(json!({
                 "title": title, "app": app, "focused": state.focused.as_ref() == Some(&p.window),
                 "x": r.x, "y": r.y, "width": r.width, "height": r.height,
-                "menu": Lemnis::has_menu(p.surface()),
+                "menu": Lemnis::has_menu(p.surface()), "bar": p.bar_height(),
             }))
         })
         .collect();

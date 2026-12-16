@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Lemnis as a login session: started by the login screen (lemnis.desktop), or
+# by hand from a text terminal. What it says: journalctl --user -t lemnis
+shared=$(dirname "$(readlink -f "$0")")/../lib/lemnis
+passed=(WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
+    GDK_BACKEND QT_QPA_PLATFORM ELECTRON_OZONE_PLATFORM_HINT)
+
+if [[ ${1:-} == --inside ]]; then
+    # Lemnis is up, and this is the first it opens. The services of the user
+    # (portals and the like) are told where it is, then started.
+    systemctl --user import-environment "${passed[@]}"
+    if command -v dbus-update-activation-environment > /dev/null; then
+        dbus-update-activation-environment "${passed[@]}"
+    fi
+    systemctl --user --no-block start lemnis.target
+    exec "${LEMNIS_TERMINAL:-alacritty}"
+fi
+
+if [[ ${1:-} != --login ]]; then
+    # Through the user's shell, for the PATH and the rest set up there.
+    export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=Lemnis
+    exec "${SHELL:-/bin/bash}" -l -c "exec '$(readlink -f "$0")' --login"
+fi
+
+# Left by a session that ended badly, these would put Lemnis in a window.
+unset WAYLAND_DISPLAY DISPLAY
+systemctl --user unset-environment "${passed[@]}" DISPLAY
+systemctl --user reset-failed
+. "$shared/layout.sh"
+systemd-cat --identifier=lemnis lemnis "$0" --inside
+code=$?
+systemctl --user stop lemnis.target
+systemctl --user unset-environment "${passed[@]}"
+exit $code

@@ -1,8 +1,8 @@
 # Lemnis without GNOME
 
 A Wayland compositor whose desktop is the endless canvas, on its own. Early:
-it runs in a window of another desktop, and on the screen itself so far only
-in a virtual computer. The GNOME extension does not use it.
+it runs in a window of another desktop, or on the screen itself (tried on one
+AMD card, with one monitor). The GNOME extension does not use it.
 
 ```
 core/run.sh                    a terminal on the canvas
@@ -31,10 +31,20 @@ The window key is Alt in a window and Super on the screen itself
 | Ctrl + Alt + F1 to F12 | another terminal or session (on the screen itself) |
 | Ctrl + Alt + Backspace | end Lemnis (on the screen itself) |
 
+## On the login screen
+`core/install.sh`, on Arch or CachyOS: makes a package and installs it; Lemnis is
+then beside GNOME under the wheel of the login screen. After a change, again.
+`sudo pacman -R lemnis` takes it away. `core/vm/login.py` tries the same on a
+virtual Arch with today's packages. The log: `journalctl --user -t lemnis`.
+
+When it ends, the apps are asked to close first. One that stays open, with a
+question perhaps, keeps Lemnis open; the keys pressed twice end it all the same.
+
 ## On the screen itself
-Built with `--features lemnis-shell/screen` (needs libseat, libinput, libgbm)
-and started where there is no desktop. `LEMNIS_CARD`, `LEMNIS_OUTPUT` and
-`LEMNIS_SCALE` choose the card, the monitor and the size: see
+`core/screen.sh build` on the desktop (needs libseat, libinput, libgbm), then
+`core/screen.sh` from a text terminal (Ctrl+Alt+F3). It ends by itself after
+three minutes; `LEMNIS_MINUTES=0` for no limit. `LEMNIS_CARD`, `LEMNIS_OUTPUT`
+and `LEMNIS_SCALE` choose the card, the monitor and the size: see
 `shell/src/screen.rs`. All the virtual computer needs is in `target/vm`; its
 card has one monitor and no 3D, so real drivers are not tried there.
 
@@ -50,5 +60,5 @@ card has one monitor and no 3D, so real drivers are not tried there.
   for `state`, `show-all` or `fly X Y ZOOM`, a line each, answered in JSON.
 
 ## Not there yet
-Real graphics cards, an entry on the login screen, several monitors, X11 apps, panels, notifications, a lock screen, screen sharing, touch, input
+Several monitors, X11 apps, panels, notifications, a lock screen, screen sharing, touch, input
 methods, tabs pulled out of browsers, HDR.

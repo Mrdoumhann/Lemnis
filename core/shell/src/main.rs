@@ -5,7 +5,9 @@
 //!   lemnis [command [argument ...]]     what to open first
 
 mod backend;
+mod bar;
 mod control;
+mod ending;
 mod input;
 mod protocols;
 mod render;
@@ -37,6 +39,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let start = windowed::start;
     let mut state = start(&event_loop, display)?;
     control::listen(&event_loop.handle(), &state.socket)?;
+    ending::listen(&event_loop.handle())?;
     tracing::info!(socket = ?state.socket, "ready");
 
     let command: Vec<_> = std::env::args_os().skip(1).collect();
