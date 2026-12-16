@@ -1,0 +1,4 @@
+#%PAM-1.0
+# The password on Lemnis's lock screen: as at login.
+auth     include system-auth
+account  include system-auth

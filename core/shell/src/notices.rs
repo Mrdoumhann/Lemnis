@@ -58,12 +58,16 @@ pub struct Notice {
     pub stay: Stay,
     /// Of Lemnis itself: what is opened by a press.
     pub file: Option<PathBuf>,
+    /// Missed, it is kept in the dock's bell.
+    pub keep: bool,
 }
 
 struct Card {
     notice: Notice,
     lines: Vec<String>,
     left: Option<Duration>,
+    /// It was missed, and is looked at now; its app has been told it is gone.
+    old: bool,
 }
 
 #[derive(PartialEq)]
@@ -79,6 +83,10 @@ struct Is {
 pub struct Notices {
     /// The newest first.
     cards: Vec<Card>,
+    /// Those nobody was there for, the newest first.
+    missed: Vec<Card>,
+    /// So many are scrolled past.
+    past: usize,
     last: u32,
     level: Option<(Level, Instant)>,
     ticking: bool,
@@ -88,6 +96,10 @@ pub struct Notices {
 }
 
 impl Notices {
+    pub fn missed(&self) -> usize {
+        self.missed.len() + self.cards.iter().filter(|c| c.old).count()
+    }
+
     pub fn drawn(&self) -> impl Iterator<Item = &Drawn> {
         self.drawn.iter().flat_map(|(_, all)| all)
     }
@@ -103,6 +115,8 @@ impl Lemnis {
             Stay::For(time) => Some(time.clamp(Duration::from_secs(2), Duration::from_secs(120))),
             Stay::Always => None,
         };
+        self.notices.missed.retain(|c| notice.id == 0 || c.notice.id != notice.id);
+        self.notices.past = 0;
         let cards = &mut self.notices.cards;
         let there = cards.iter().position(|c| notice.id != 0 && c.notice.id == notice.id);
         if there.is_none() {
@@ -115,7 +129,7 @@ impl Lemnis {
             notice.id = self.notices.last;
         }
         let id = notice.id;
-        let card = Card { notice, lines, left };
+        let card = Card { notice, lines, left, old: false };
         match there {
             Some(at) => cards[at] = card,
             None => cards.insert(0, card),
@@ -131,10 +145,24 @@ impl Lemnis {
 
     /// Whether there was one by that id.
     pub fn dismiss(&mut self, id: u32, why: Gone) -> bool {
-        let before = self.notices.cards.len();
-        self.notices.cards.retain(|c| c.notice.id != id);
-        if self.notices.cards.len() == before {
+        let Some(at) = self.notices.cards.iter().position(|c| c.notice.id == id) else {
             return false;
+        };
+        let mut card = self.notices.cards.remove(at);
+        self.dirty = true;
+        if card.old {
+            return true;
+        }
+        if why == Gone::Expired && card.notice.keep {
+            // What its buttons were for is over.
+            card.notice.buttons.clear();
+            card.notice.main = false;
+            card.left = None;
+            card.old = true;
+            self.notices.missed.push(card);
+            // Several may be over at once.
+            self.notices.missed.sort_by_key(|c| std::cmp::Reverse(c.notice.id));
+            self.notices.missed.truncate(MOST);
         }
         #[cfg(feature = "screen")]
         if let Some(bus) = &self.bus {
@@ -144,6 +172,35 @@ impl Lemnis {
         let _ = why;
         self.dirty = true;
         true
+    }
+
+    /// Those that were missed, to be looked at, or away again.
+    pub fn toggle_missed(&mut self) {
+        let Notices { cards, missed, past, .. } = &mut self.notices;
+        if missed.is_empty() {
+            let all = std::mem::take(cards);
+            (*missed, *cards) = all.into_iter().partition(|c| c.old);
+        } else {
+            cards.append(missed);
+        }
+        *past = 0;
+        self.dirty = true;
+        self.refresh_pointer();
+    }
+
+    pub fn forget_missed(&mut self) {
+        self.notices.missed.clear();
+        self.notices.cards.retain(|c| !c.old);
+        self.dirty = true;
+        self.refresh_pointer();
+    }
+
+    pub fn scroll_notices(&mut self, down: bool) {
+        let most = self.notices.cards.len().saturating_sub(1);
+        let past = &mut self.notices.past;
+        *past = if down { (*past + 1).min(most) } else { past.saturating_sub(1) };
+        self.dirty = true;
+        self.refresh_pointer();
     }
 
     /// Those of Lemnis itself, and the level.
@@ -207,12 +264,15 @@ impl Lemnis {
     /// Which of them, and where. Over a window that has the whole screen only
     /// what is urgent, or Lemnis's own; the others wait.
     fn shown_cards(&self) -> Vec<(usize, Place)> {
+        if self.locked() {
+            return Vec::new();
+        }
         let room = self.room();
         let (width, height) = ((room.width / UNIT as f64) as i32, (room.height / UNIT as f64) as i32);
         let whole = !self.dock_shown();
         let mut y = MARGIN;
         let mut all = Vec::new();
-        for (i, card) in self.notices.cards.iter().enumerate() {
+        for (i, card) in self.notices.cards.iter().enumerate().skip(self.notices.past) {
             let notice = &card.notice;
             if whole && !notice.urgent && notice.file.is_none() {
                 continue;

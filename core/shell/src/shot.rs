@@ -97,6 +97,13 @@ impl Lemnis {
         self.refresh_pointer();
     }
 
+    /// Neither chosen nor taken.
+    #[cfg(feature = "screen")]
+    pub fn forget_shot(&mut self) {
+        self.shot.wanted = None;
+        self.stop_picking();
+    }
+
     pub fn stop_picking(&mut self) {
         self.shot.picking = None;
         self.dirty = true;
@@ -207,6 +214,7 @@ impl Lemnis {
             urgent: file.is_none(),
             stay: Stay::Usual,
             file,
+            keep: false,
         });
     }
 }

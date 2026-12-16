@@ -400,8 +400,22 @@ impl Lemnis {
         self.update_ui();
         let mut ui: Vec<Crisp> =
             self.notices.drawn().flat_map(|d| d.elements(&self.scene.crisp)).collect();
-        ui.extend(self.ui.elements(&self.scene.crisp));
+        // Of these only the level when it is locked: see `shown_cards`.
+        if !self.locked() {
+            ui.extend(self.ui.elements(&self.scene.crisp));
+        }
         let (shade, shot) = (self.shade(), self.wanted_shot());
+        #[cfg(feature = "screen")]
+        if self.locked() {
+            if let Err(e) = self.update_lock() {
+                tracing::warn!("the lock is not drawn: {e}");
+            }
+        }
+        #[cfg(feature = "screen")]
+        let lock: Option<Vec<Crisp>> = self.lock.as_ref()
+            .map(|lock| lock.drawn().into_iter().flat_map(|d| d.elements(&self.scene.crisp)).collect());
+        #[cfg(not(feature = "screen"))]
+        let lock: Option<Vec<Crisp>> = None;
         let (windows, focused, theme) = (&self.windows, &self.focused, self.theme);
         let grid = self.scene.grid.clone();
         let (crisp, marks) = (self.scene.crisp.clone(), self.scene.marks.clone());
@@ -421,6 +435,12 @@ impl Lemnis {
                     Ok(drawn) => elements.push(drawn.into()),
                     Err(e) => tracing::warn!("the pointer is not drawn: {e}"),
                 }
+            }
+            // Locked, the canvas is bare: no window, and nothing of the dock.
+            if let Some(lock) = lock {
+                elements.extend(ui.into_iter().chain(lock).map(Element::Crisp));
+                elements.push(grid.into());
+                return elements;
             }
             for (surface, hotspot) in &hanging {
                 let at = (pointer - hotspot.to_f64()).to_physical(scale).to_i32_round();

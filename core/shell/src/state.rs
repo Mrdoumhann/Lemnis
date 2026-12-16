@@ -156,6 +156,14 @@ pub struct Lemnis {
     pub notices: Notices,
     #[cfg(feature = "screen")]
     pub bus: Option<crate::bus::Bus>,
+    #[cfg(feature = "screen")]
+    pub lock: Option<crate::lock::Lock>,
+    /// How many passwords were checked.
+    #[cfg(feature = "screen")]
+    pub attempts: u32,
+    /// The computer waits with its sleep until this is closed.
+    #[cfg(feature = "screen")]
+    pub hold: Option<std::os::fd::OwnedFd>,
     pub sound: Option<Sound>,
     pub shot: Shot,
     pub dirty: bool,
@@ -227,6 +235,12 @@ impl Lemnis {
             notices: Notices::default(),
             #[cfg(feature = "screen")]
             bus: None,
+            #[cfg(feature = "screen")]
+            lock: None,
+            #[cfg(feature = "screen")]
+            attempts: 0,
+            #[cfg(feature = "screen")]
+            hold: None,
             sound: None,
             shot: Shot::default(),
             dirty: true,
@@ -288,6 +302,13 @@ impl Lemnis {
             Ok(child) => self.children.push(child),
             Err(e) => tracing::error!("{:?} did not start: {e}", program.as_ref()),
         }
+    }
+
+    pub fn locked(&self) -> bool {
+        #[cfg(feature = "screen")]
+        return self.lock.is_some();
+        #[cfg(not(feature = "screen"))]
+        false
     }
 
     // ---- the view -------------------------------------------------------
@@ -413,6 +434,10 @@ impl Lemnis {
         let surface = window.as_ref().and_then(|w| w.toplevel()).map(|t| t.wl_surface().clone());
         self.focused = window;
         self.dirty = true;
+        // Locked, the apps hear of it later.
+        if self.locked() {
+            return;
+        }
         if let Some(keyboard) = self.seat.get_keyboard() {
             keyboard.set_focus(self, surface, SERIAL_COUNTER.next_serial());
         }

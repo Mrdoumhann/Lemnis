@@ -6,8 +6,9 @@ pkgdesc='A Wayland desktop that is an endless canvas'
 arch=(x86_64)
 url=https://github.com/Mrdoumhann/Lemnis
 license=(GPL-3.0-only)
-depends=(libinput mesa seatd libxkbcommon wayland systemd dbus
+depends=(libinput mesa pam seatd libxkbcommon wayland systemd dbus
          xdg-desktop-portal xdg-desktop-portal-gtk alacritty)
+backup=(etc/pam.d/lemnis)
 optdepends=('wireplumber: the keys for the sound'
             'xdg-utils: a press on the picture that was taken')
 options=(!debug !strip)
@@ -23,6 +24,7 @@ package() {
     install -Dm755 session/lemnis-session -t "$pkgdir/usr/bin"
     install -Dm644 layout.sh -t "$pkgdir/usr/lib/lemnis"
     install -Dm644 session/lemnis.target -t "$pkgdir/usr/lib/systemd/user"
+    install -Dm644 session/lemnis.pam "$pkgdir/etc/pam.d/lemnis"
     install -Dm644 session/lemnis.desktop -t "$pkgdir/usr/share/wayland-sessions"
     install -Dm644 session/lemnis-portals.conf -t "$pkgdir/usr/share/xdg-desktop-portal"
 }

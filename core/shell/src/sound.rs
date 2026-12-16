@@ -9,6 +9,8 @@ use crate::state::Lemnis;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Ask {
+    /// Only how it is, for the sign in the dock.
+    Look,
     Up,
     Down,
     Mute,
@@ -33,19 +35,27 @@ pub fn listen(state: &mut Lemnis) -> Result<(), Box<dyn std::error::Error>> {
         for ask in asked {
             match turn(ask) {
                 Ok(level) => {
-                    if tell.send(level).is_err() {
+                    if tell.send((level, ask != Ask::Look)).is_err() {
                         break;
                     }
                 }
+                Err(e) if ask == Ask::Look => tracing::debug!("the sound is not known: {e}"),
                 Err(e) => tracing::warn!("the sound is as it was: {e}"),
             }
         }
     })?;
     state.handle.insert_source(told, |event, _, state| {
-        if let channel::Event::Msg(level) = event {
-            state.show_level(level);
+        if let channel::Event::Msg((level, show)) = event {
+            if !level.microphone && state.ui.sound != Some(level) {
+                state.ui.sound = Some(level);
+                state.dirty = true;
+            }
+            if show {
+                state.show_level(level);
+            }
         }
     })?;
+    let _ = asks.send(Ask::Look);
     state.sound = Some(asks);
     Ok(())
 }
@@ -55,6 +65,7 @@ fn turn(ask: Ask) -> Result<Level, String> {
     const IN: &str = "@DEFAULT_AUDIO_SOURCE@";
     let microphone = ask == Ask::Microphone;
     match ask {
+        Ask::Look => String::new(),
         Ask::Up => {
             wpctl(&["set-mute", OUT, "0"])?;
             wpctl(&["set-volume", "-l", "1.0", OUT, "5%+"])?

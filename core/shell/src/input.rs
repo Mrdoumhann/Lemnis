@@ -34,7 +34,7 @@ use crate::{
     shot::Of,
     sound::Ask,
     state::{Anchor, Hit, Lemnis},
-    ui::Typed,
+    ui::{Over, Typed},
 };
 
 const LEFT: u32 = 0x110;
@@ -165,6 +165,10 @@ enum Action {
     #[cfg(feature = "screen")]
     Switch(i32),
     Quit,
+    #[cfg(feature = "screen")]
+    Lock,
+    #[cfg(feature = "screen")]
+    Password(crate::lock::Key),
 }
 
 impl Lemnis {
@@ -245,7 +249,7 @@ impl Lemnis {
                 let way = match plain {
                     #[cfg(feature = "screen")]
                     _ if switch < 12 => Some(Action::Switch(switch as i32 + 1)),
-                    Some(key::KEY_BackSpace) => Some(Action::Quit),
+                    Some(key::KEY_BackSpace) if !state.locked() => Some(Action::Quit),
                     _ => None,
                 };
                 if let Some(way) = way {
@@ -266,6 +270,12 @@ impl Lemnis {
                 })),
                 _ => None,
             };
+            #[cfg(feature = "screen")]
+            if state.locked() {
+                state.input.taken.insert(code);
+                let typed = || crate::lock::Key::from(sym, mods.ctrl).map(Action::Password);
+                return FilterResult::Intercept(everywhere.or_else(typed));
+            }
             if everywhere.is_some() {
                 state.input.taken.insert(code);
                 return FilterResult::Intercept(everywhere);
@@ -301,6 +311,8 @@ impl Lemnis {
                 key::KEY_q => Action::Close,
                 key::KEY_f => Action::Fill,
                 key::KEY_t => Action::Theme,
+                #[cfg(feature = "screen")]
+                key::KEY_l => Action::Lock,
                 key::KEY_a => Action::Shelf,
                 key::KEY_0 => Action::ShowAll,
                 key::KEY_1 => Action::Full,
@@ -316,6 +328,8 @@ impl Lemnis {
             state.input.taken.insert(code);
             FilterResult::Intercept(Some(action))
         });
+        // The lock says whether Caps Lock is on.
+        self.dirty |= self.locked();
         if pressed || self.input.held.as_ref().is_some_and(|(held, _)| *held == code) {
             self.stop_repeat();
         }
@@ -346,13 +360,35 @@ impl Lemnis {
         }
     }
 
+    /// Nothing is held or half done any more.
+    #[cfg(feature = "screen")]
+    pub fn let_go(&mut self) {
+        self.stop_repeat();
+        self.input.drag = None;
+        self.input.armed = None;
+        self.input.hover = None;
+        self.input.tap = None;
+        self.forget_shot();
+        self.close_ui();
+    }
+
     fn act(&mut self, action: Action) {
+        #[cfg(feature = "screen")]
+        if self.locked() && !matches!(action, Action::Sound(_) | Action::Switch(_) | Action::Password(_)) {
+            return;
+        }
         let area = self.area();
         match action {
             Action::Terminal => {
                 self.spawn(&[crate::ui::terminal()], None);
             }
             Action::Quit => self.end(Why::Asked),
+            #[cfg(feature = "screen")]
+            Action::Lock => {
+                self.lock();
+            }
+            #[cfg(feature = "screen")]
+            Action::Password(typed) => self.type_in_lock(typed),
             #[cfg(feature = "screen")]
             Action::Switch(vt) => {
                 if let crate::backend::Backend::Screen(screen) = &mut self.backend {
@@ -427,6 +463,9 @@ impl Lemnis {
     /// the canvas or a window did.
     pub fn refresh_pointer(&mut self) {
         let Some(pointer) = self.seat.get_pointer() else { return };
+        if self.locked() {
+            return;
+        }
         // Apps know nothing of it while a part of the screen is chosen.
         if self.picking() {
             self.show_cursor(CursorImageStatus::Named(CursorIcon::Crosshair));
@@ -435,6 +474,11 @@ impl Lemnis {
         let at = self.camera.to_world(self.input.pointer);
         let over = if self.input.drag.is_some() || pointer.is_grabbed() { None } else { self.ui_over() };
         if self.ui.hover != over {
+            let there = |o| matches!(o, Some(Over::Dock(_)));
+            if there(over) && !there(self.ui.hover) {
+                // Another may have changed it.
+                self.act(Action::Sound(Ask::Look));
+            }
             self.ui.hover = over;
             self.dirty = true;
         }
@@ -464,6 +508,10 @@ impl Lemnis {
     }
 
     fn pointer_moved(&mut self) {
+        if self.locked() {
+            self.dirty = true;
+            return;
+        }
         let screen = self.input.pointer;
         let world = self.camera.to_world(screen);
         match &mut self.input.drag {
@@ -524,6 +572,9 @@ impl Lemnis {
     }
 
     fn button(&mut self, button: u32, state: ButtonState) {
+        if self.locked() {
+            return;
+        }
         let Some(pointer) = self.seat.get_pointer() else { return };
         let pressed = state == ButtonState::Pressed;
         self.input.tap = None;
@@ -664,6 +715,9 @@ impl Lemnis {
 
     /// `pressed`: where on the canvas an app's title bar was, if it is one.
     pub fn begin_move(&mut self, window: Window, pressed: Option<Point>) {
+        if self.locked() {
+            return;
+        }
         let Some(was) = self.placed(&window).and_then(|p| p.at) else { return };
         let from_app = pressed.is_some();
         let from = pressed.unwrap_or_else(|| self.camera.to_world(self.input.pointer));
@@ -676,6 +730,9 @@ impl Lemnis {
     }
 
     pub fn begin_resize(&mut self, window: Window, edges: Edges, pressed: Option<Point>) {
+        if self.locked() {
+            return;
+        }
         let from_app = pressed.is_some();
         let from = pressed.unwrap_or_else(|| self.camera.to_world(self.input.pointer));
         let Some(p) = self.placed_mut(&window) else { return };
@@ -745,6 +802,9 @@ impl Lemnis {
     }
 
     fn wheel<B: InputBackend>(&mut self, event: B::PointerAxisEvent) {
+        if self.locked() {
+            return;
+        }
         let Some(pointer) = self.seat.get_pointer() else { return };
         let notches = |axis| event.amount_v120(axis).map(|v| v / 120.0);
         let amount = |axis| {

@@ -177,6 +177,17 @@ pub fn write(image: &mut Image, text: &str, mut x: i32, y: i32, colour: Colour) 
     }
 }
 
+/// Each of its pixels a few wide.
+pub fn write_large(image: &mut Image, text: &str, x: i32, y: i32, size: i32, colour: Colour) {
+    let mut small = Image::new(width(text) + 2, HEIGHT + 5);
+    write(&mut small, text, 0, 3, colour);
+    for sy in 0..small.height {
+        for sx in (0..small.width).filter(|sx| small.at(*sx, sy) != 0) {
+            image.fill(x + sx * size, y + (sy - 3) * size, size, size, colour);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

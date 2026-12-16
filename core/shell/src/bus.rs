@@ -4,7 +4,7 @@
 
 use std::{
     ffi::{c_char, c_int, c_void, CStr, CString},
-    os::fd::{BorrowedFd, OwnedFd},
+    os::fd::{BorrowedFd, OwnedFd, RawFd},
     ptr,
     time::Duration,
 };
@@ -49,6 +49,14 @@ struct SdError {
 
 #[link(name = "systemd")]
 unsafe extern "C" {
+    fn sd_bus_open_system(bus: *mut *mut SdBus) -> c_int;
+    fn sd_bus_wait(bus: *mut SdBus, usec: u64) -> c_int;
+    fn sd_bus_call(bus: *mut SdBus, m: *mut SdMessage, usec: u64, error: *mut SdError, reply: *mut *mut SdMessage) -> c_int;
+    fn sd_bus_message_new_method_call(bus: *mut SdBus, m: *mut *mut SdMessage, to: *const c_char, path: *const c_char, interface: *const c_char, member: *const c_char) -> c_int;
+    fn sd_bus_message_set_auto_start(m: *mut SdMessage, on: c_int) -> c_int;
+    fn sd_bus_message_get_sender(m: *mut SdMessage) -> *const c_char;
+    fn sd_bus_message_get_path(m: *mut SdMessage) -> *const c_char;
+    fn sd_bus_message_is_signal(m: *mut SdMessage, interface: *const c_char, member: *const c_char) -> c_int;
     fn sd_bus_open_user(bus: *mut *mut SdBus) -> c_int;
     fn sd_bus_flush_close_unref(bus: *mut SdBus) -> *mut SdBus;
     fn sd_bus_set_method_call_timeout(bus: *mut SdBus, usec: u64) -> c_int;
@@ -77,7 +85,7 @@ unsafe extern "C" {
 
 /// What went wrong, as the system numbers it.
 #[derive(Debug)]
-struct Wrong(c_int);
+pub struct Wrong(c_int);
 
 impl std::fmt::Display for Wrong {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
@@ -89,8 +97,12 @@ fn right(code: c_int) -> Result<c_int, Wrong> {
     if code < 0 { Err(Wrong(code)) } else { Ok(code) }
 }
 
+fn words(text: &str) -> CString {
+    CString::new(text.replace('\0', "")).unwrap_or_default()
+}
+
 /// A message, for as long as it is looked at.
-struct Message(*mut SdMessage);
+pub struct Message(*mut SdMessage);
 
 impl Drop for Message {
     fn drop(&mut self) {
@@ -103,10 +115,60 @@ impl Drop for Message {
 // checks each type against what is really in it, and the types asked for have
 // the size of what they are put in. Texts are copied before anything else.
 impl Message {
-    fn text(&self) -> Result<String, Wrong> {
+    pub fn text(&self) -> Result<String, Wrong> {
+        self.words(b's')
+    }
+
+    pub fn path(&self) -> Result<String, Wrong> {
+        self.words(b'o')
+    }
+
+    /// The same in a variant.
+    pub fn text_inside(&self) -> Result<String, Wrong> {
+        self.enter(b'v', c"s")?;
+        self.text()
+    }
+
+    pub fn path_inside(&self) -> Result<String, Wrong> {
+        self.enter(b'v', c"o")?;
+        self.path()
+    }
+
+    pub fn truth(&self) -> Result<bool, Wrong> {
+        let mut value: c_int = 0;
+        unsafe { right(sd_bus_message_read_basic(self.0, b'b' as c_char, (&raw mut value).cast()))? };
+        Ok(value != 0)
+    }
+
+    /// The message's own is closed with it, so this is another for the same.
+    pub fn file(&self) -> Result<OwnedFd, Wrong> {
+        let mut fd: RawFd = -1;
+        unsafe {
+            right(sd_bus_message_read_basic(self.0, b'h' as c_char, (&raw mut fd).cast()))?;
+            BorrowedFd::borrow_raw(fd).try_clone_to_owned()
+        }
+        .map_err(|e| Wrong(-e.raw_os_error().unwrap_or(libc::EIO)))
+    }
+
+    /// Who sent it, by the name the bus gave them, which nobody can make up;
+    /// and about what.
+    pub fn from(&self) -> (String, String) {
+        let text = |t: *const c_char| {
+            if t.is_null() { String::new() } else { unsafe { CStr::from_ptr(t) }.to_string_lossy().into() }
+        };
+        unsafe { (text(sd_bus_message_get_sender(self.0)), text(sd_bus_message_get_path(self.0))) }
+    }
+
+    /// Whether it is that signal. Anyone may send one.
+    pub fn says(&self, interface: &str, member: &str) -> bool {
+        let (interface, member) = (words(interface), words(member));
+        unsafe { sd_bus_message_is_signal(self.0, interface.as_ptr(), member.as_ptr()) > 0 }
+    }
+
+    fn words(&self, kind: u8) -> Result<String, Wrong> {
         let mut text: *const c_char = ptr::null();
         unsafe {
-            right(sd_bus_message_read_basic(self.0, b's' as c_char, (&raw mut text).cast()))?;
+            right(sd_bus_message_read_basic(self.0, kind as c_char, (&raw mut text).cast()))?;
             Ok(if text.is_null() { String::new() } else { CStr::from_ptr(text).to_string_lossy().into() })
         }
     }
@@ -165,7 +227,7 @@ impl Message {
     }
 
     fn add_text(&self, text: &str) -> Result<(), Wrong> {
-        let text = CString::new(text.replace('\0', "")).unwrap_or_default();
+        let text = words(text);
         unsafe { right(sd_bus_message_append_basic(self.0, b's' as c_char, text.as_ptr().cast())).map(|_| ()) }
     }
 
@@ -207,8 +269,44 @@ impl Bus {
         }
     }
 
+    pub fn system() -> Result<Self, Wrong> {
+        let mut bus = ptr::null_mut();
+        unsafe {
+            right(sd_bus_open_system(&mut bus))?;
+            Ok(Self(bus))
+        }
+    }
+
+    /// Ask with words, and wait for the answer.
+    pub fn call(&self, to: &str, path: &str, interface: &str, member: &str, with: &[&str]) -> Result<Message, Wrong> {
+        let (to, path, interface, member) = (words(to), words(path), words(interface), words(member));
+        let (mut m, mut answer) = (ptr::null_mut(), ptr::null_mut());
+        unsafe {
+            right(sd_bus_message_new_method_call(
+                self.0, &mut m, to.as_ptr(), path.as_ptr(), interface.as_ptr(), member.as_ptr(),
+            ))?;
+            let m = Message(m);
+            // Who is not there is not started for this.
+            right(sd_bus_message_set_auto_start(m.0, 0))?;
+            with.iter().try_for_each(|w| m.add_text(w))?;
+            right(sd_bus_call(self.0, m.0, 5_000_000, ptr::null_mut(), &mut answer))?;
+        }
+        Ok(Message(answer))
+    }
+
+    /// Hear the signals that match.
+    pub fn watch(&self, rule: &str) -> Result<(), Wrong> {
+        let driver = "org.freedesktop.DBus";
+        self.call(driver, "/org/freedesktop/DBus", driver, "AddMatch", &[rule]).map(|_| ())
+    }
+
+    /// Until there is more.
+    pub fn wait(&self) -> Result<(), Wrong> {
+        unsafe { right(sd_bus_wait(self.0, u64::MAX)).map(|_| ()) }
+    }
+
     /// The next one to be answered. None: that was all for now.
-    fn next(&self) -> Result<Option<Message>, Wrong> {
+    pub fn next(&self) -> Result<Option<Message>, Wrong> {
         loop {
             let mut message = ptr::null_mut();
             let more = unsafe { right(sd_bus_process(self.0, &mut message))? };
@@ -360,7 +458,7 @@ fn read(m: &Message) -> Result<Notice, Wrong> {
     }
     m.exit()?;
 
-    let (mut urgency, mut desktop) = (1, String::new());
+    let (mut urgency, mut desktop, mut keep) = (1, String::new(), true);
     m.enter(b'a', c"{sv}")?;
     while m.enter(b'e', c"sv")? {
         match (m.text()?.as_str(), m.inside()?) {
@@ -372,6 +470,11 @@ fn read(m: &Message) -> Result<Notice, Wrong> {
             ("desktop-entry", b's') => {
                 m.enter(b'v', c"s")?;
                 desktop = m.text()?;
+                m.exit()?;
+            }
+            ("transient", b'b') => {
+                m.enter(b'v', c"b")?;
+                keep = !m.truth()?;
                 m.exit()?;
             }
             _ => m.skip(c"v")?,
@@ -402,5 +505,6 @@ fn read(m: &Message) -> Result<Notice, Wrong> {
             _ => Stay::Usual,
         },
         file: None,
+        keep,
     })
 }

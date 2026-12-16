@@ -90,6 +90,49 @@ def use():
     check('the portals answer', scheme.startswith('v '), scheme.strip())
     check('passwords can be kept', 'org.freedesktop.secrets' in user('busctl --user list'))
 
+    pc.keys('meta_l', 'l')
+    locked = lambda: pc.state()['locked']
+    check('it locks, by the rules of its package', bool(until(locked, 5)) and 'include' in pc.run('cat /etc/pam.d/lemnis'))
+    pc.keys('x')
+    pc.keys('ret')
+    check('not for a wrong password', bool(until(lambda: locked()['about'], 10)), locked())
+    for k in PASSWORD:
+        pc.keys(k)
+    pc.keys('ret')
+    check('but for that of the login', bool(until(lambda: locked() is None, 10)))
+    def attempt(word):
+        until(lambda: not locked()['checking'], 10)
+        for k in word:
+            pc.keys(k)
+        pc.keys('ret')
+        time.sleep(0.5)
+    pc.run('root:loginctl lock-sessions')
+    check('the system can lock it', bool(until(locked, 5)))
+    for _ in range(2):
+        attempt('x')
+    attempt(PASSWORD)
+    check('two mistakes are forgiven', bool(until(lambda: locked() is None, 10)), locked())
+    # What sudo leaves behind after a mistake is not for the user to read.
+    pc.run('root:rm -f /run/faillock/tester; install -m 600 /dev/null /run/faillock/tester')
+    pc.keys('meta_l', 'l')
+    until(locked, 5)
+    attempt(PASSWORD)
+    check('so are those made elsewhere', bool(until(lambda: locked() is None, 10)), locked())
+    pc.run('root:rm -f /run/faillock/tester')
+    pc.keys('meta_l', 'l')
+    until(locked, 5)
+    for _ in range(4):
+        attempt('x')
+    until(lambda: not locked()['checking'], 10)
+    attempt(PASSWORD)
+    time.sleep(3)
+    print('after four mistakes:', locked(), flush=True)
+    pc.shot('login-faillock')
+    pc.run('root:loginctl unlock-sessions')
+    check('and there is a way back', bool(until(lambda: locked() is None, 5)))
+    pc.run('root:rm -f /run/faillock/tester')
+    check('sleep waits for the lock', 'Lemnis' in user('systemd-inhibit --list 2>&1'))
+
     pc.keys('ctrl', 'alt', 'backspace')
     check('ended, the login screen is back', bool(until(lambda: not pc.run('pgrep -x lemnis') and greeter(), 20)))
     time.sleep(8)

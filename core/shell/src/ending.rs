@@ -89,7 +89,7 @@ impl Lemnis {
         }
     }
 
-    fn after(&mut self, time: Duration, then: impl FnOnce(&mut Lemnis) + 'static) {
+    pub fn after(&mut self, time: Duration, then: impl FnOnce(&mut Lemnis) + 'static) {
         let mut then = Some(then);
         let set = self.handle.insert_source(Timer::from_duration(time), move |_, _, state| {
             if let Some(then) = then.take() {

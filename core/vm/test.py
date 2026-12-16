@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Lemnis on the screen itself, used in a virtual computer: core/vm/build.sh,
-then core/vm/test.py [use bars looks apps keys told crash]. Pictures of it go to
+then core/vm/test.py [use bars looks apps keys signs lock told crash]. Pictures of it go to
 core/target/vm."""
 from PIL import Image
 import base64, io, itertools, re, signal, sys, time
@@ -10,6 +10,14 @@ failed = 0
 # Of the 900 of the screen, what the first theme's dock leaves.
 ROOM = 900 - 114
 BUS = 'export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus; '
+
+# A wpctl that only remembers.
+FAKE_SOUND = ("#!/bin/bash\necho \"$*\" >> /tmp/wpctl\nv=$(cat /tmp/volume 2>/dev/null || echo 40)\n"
+            "m=$(cat /tmp/muted 2>/dev/null || echo 0)\ncase \"$1 ${!#}\" in\n"
+            "'set-volume 5%+') v=$((v+5));; 'set-volume 5%-') v=$((v-5));;\n"
+            "'set-mute 0') m=0;; 'set-mute toggle') m=$((1-m));;\nesac\n"
+            "echo $v > /tmp/volume; echo $m > /tmp/muted\n"
+            "[ $1 = get-volume ] && { printf 'Volume: %d.%02d' $((v/100)) $((v%100)); [ $m = 1 ] && printf ' [MUTED]'; echo; }\ntrue\n")
 
 
 def check(what, ok, more=''):
@@ -478,13 +486,7 @@ def keys():
     until(lambda: pc.state()['dock']['apps'], 10)
 
     # ---- the sound: a wpctl that only remembers ----
-    fake = ("#!/bin/bash\necho \"$*\" >> /tmp/wpctl\nv=$(cat /tmp/volume 2>/dev/null || echo 40)\n"
-            "m=$(cat /tmp/muted 2>/dev/null || echo 0)\ncase \"$1 ${!#}\" in\n"
-            "'set-volume 5%+') v=$((v+5));; 'set-volume 5%-') v=$((v-5));;\n"
-            "'set-mute 0') m=0;; 'set-mute toggle') m=$((1-m));;\nesac\n"
-            "echo $v > /tmp/volume; echo $m > /tmp/muted\n"
-            "[ $1 = get-volume ] && { printf 'Volume: %d.%02d' $((v/100)) $((v%100)); [ $m = 1 ] && printf ' [MUTED]'; echo; }\ntrue\n")
-    pc.run('root:echo ' + base64.b64encode(fake.encode()).decode() + ' | base64 -d > /usr/local/bin/wpctl; chmod 755 /usr/local/bin/wpctl')
+    put(FAKE_SOUND, '/usr/local/bin/wpctl', 755)
     level = lambda: pc.state()['level']
     pc.keys('volumeup')
     l = until(level, 3)
@@ -703,6 +705,287 @@ def keys():
     check('no errors', not bad, ' | '.join(bad[:4]))
 
 
+def lock():
+    """The lock screen: what is seen, what is heard, and the way back."""
+    until(pc.state, 30)
+    locked = lambda: pc.state()['locked']
+    pc.run("root:echo 'tester:kaş7' | chpasswd")
+    pc.start('foot', 'bash', '-c', '"cat > /tmp/heard-keys"')
+    until(lambda: pc.state()['windows'], 15)
+    pc.rested()
+    pc.to(700, 400)
+    pc.click()
+    pc.keys('a')
+    pc.keys('ret')
+    time.sleep(0.5)
+    check('the app hears the keyboard', pc.run('cat /tmp/heard-keys') == 'a\n')
+    before = picture('lock-before')
+
+    # Locked with a menu-like thing open, a button down, and a window being moved.
+    pc.keys('meta_l')
+    until(lambda: pc.state()['shelf'], 3)
+    pc.ask('lock')
+    time.sleep(0.5)
+    check('it is locked, whatever was open', bool(locked()) and pc.state()['shelf'] is None)
+    dark = picture('locked')
+    inside = pc.state()['windows'][0]
+    bare = dark.crop((460, 180, 560, 300))
+    check('nothing of the canvas is seen', alike(before, dark) > 0.1 and
+          sorted(bare.getcolors(10000))[-1][0] > 0.85 * bare.size[0] * bare.size[1], len(bare.getcolors(10000)))
+    tell(title='A secret', body='nobody should read')
+    pc.start('foot', '-T', 'Later')
+    until(lambda: len(pc.state()['windows']) == 2, 10)
+    time.sleep(0.5)
+    still = picture('locked-still')
+    clock = lambda i: i.crop((0, 0, 1600, 300))
+    camera = pc.state()['camera']
+    check('nor of what comes meanwhile', alike(clock(dark), clock(still)) == 0 and alike(dark, still) < 0.01)
+    for keys in (('b',), ('ret',), ('meta_l',), ('meta_l', 'ret'), ('meta_l', 'q'), ('meta_l', 'a'), ('ctrl', 'alt', 'backspace'),
+                 ('print',), ('shift', 'print'), ('meta_l', 't'), ('alt', 'f4'), ('ctrl', 'c')):
+        pc.keys(*keys)
+        time.sleep(0.1)
+    pc.drag((700, 400), (900, 500))
+    pc.click('right')
+    time.sleep(3)
+    s = pc.state()
+    check('no key and no button does anything', bool(s['locked']) and len(s['windows']) == 2 and s['shelf'] is None
+          and not s['picking'] and s['theme'] == '16-bit' and s['camera'] == camera
+          and pc.run('cat /tmp/heard-keys') == 'a\n' and not pc.run('ls ~/Pictures/Screenshots 2>/dev/null'), s)
+    check('a wrong password is said to be wrong', bool(s['locked']) and s['locked']['about'] != '', s['locked'])
+    pc.shot('locked-wrong')
+    plain = picture('caps-off')
+    pc.keys('caps_lock')
+    time.sleep(0.3)
+    check('Caps Lock is told', alike(plain, picture('caps-on')) > 0.0005)
+    pc.keys('caps_lock')
+    pc.keys('esc')
+    for k in ('k', 'a', '7'):
+        pc.keys(k)
+    pc.shot('locked-typed')
+    pc.keys('ret')
+    time.sleep(0.2)
+    asked = pc.run('cat /tmp/lemnis.log; ls /proc/$(pgrep -x lemnis)/fd | wc -l')
+    time.sleep(3)
+    check('nor does one nearly right open it', bool(locked()))
+    check('what was typed is not written anywhere', 'ka7' not in asked)
+    pc.run("root:echo 'tester:ka7' | chpasswd")
+    for k in ('k', 'a', 'x', 'backspace', '7', 'kp_enter'):
+        pc.keys(k)
+    check('the right one does', bool(until(lambda: locked() is None, 5)))
+    s = pc.rested()
+    check('and all is as it was, with what came since', len(s['windows']) == 2 and len(s['notices']) == 1)
+    later = next(w for w in s['windows'] if w['title'] == 'Later')
+    check('that came is in use', later['focused'])
+    pc.to(int(inside['x'] - s['camera']['x']) + 300, int(inside['y'] - s['camera']['y']) + 200)
+    pc.click()
+    pc.rested()
+    pc.keys('b')
+    pc.keys('ret')
+    time.sleep(0.4)
+    check('and apps hear the keyboard again', pc.run('cat /tmp/heard-keys') == 'a\nb\n', pc.run('cat /tmp/heard-keys'))
+    s = pc.rested()
+    pc.shot('unlocked')
+
+    # A press held while it locks, and by the system.
+    pc.to(int(inside['x'] - s['camera']['x']) + 300, int(inside['y'] - s['camera']['y']) + 10)
+    pc.button(True)
+    pc.run('root:loginctl lock-sessions')
+    check('the system can lock it', bool(until(locked, 5)))
+    at = pc.state()['windows']
+    pc.by(300, 100)
+    pc.button(False)
+    check('and what was held is let go', [(w['x'], w['y']) for w in pc.state()['windows']] == [(w['x'], w['y']) for w in at])
+    # Another user of the computer, who says it is the system that speaks.
+    pc.run('root:useradd -m other 2>/dev/null')
+    put(FORGED, '/tmp/forged.js')
+    session = pc.run("busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager ListSessions -j"
+                     " | tr ',' '\\n' | grep -o '/org/freedesktop/login1/session/[^\\\"]*'").split()
+    lemnis = pc.run("busctl list --no-pager | grep ' lemnis ' | grep -o '^:[0-9.]*'").split()
+    told_ = ''
+    for name in lemnis:
+        for path in session:
+            told_ += pc.run(f'root:runuser -u other -- gjs -m /tmp/forged.js {name} {path} Unlock 2>&1')
+    time.sleep(1)
+    check('but nobody who only says to be the system', bool(lemnis) and bool(session) and 'sent' in told_ and bool(locked()), (lemnis, session, told_))
+    pc.run('root:loginctl unlock-sessions')
+    check('and open it', bool(until(lambda: locked() is None, 5)))
+    for name in lemnis:
+        for path in session:
+            pc.run(f'root:runuser -u other -- gjs -m /tmp/forged.js {name} {path} Lock 2>&1')
+    time.sleep(1)
+    check('nor can they lock it', locked() is None)
+    pc.keys('meta_l', 'l')
+    check('Super+L locks', bool(until(locked, 3)))
+    pc.run("root:passwd -d tester")
+    pc.keys('ret')
+    check('without a password, Enter is enough', bool(until(lambda: locked() is None, 5)))
+    open_files = lambda: int(pc.run('ls /proc/$(pgrep -x lemnis)/fd | wc -l'))
+    files = open_files()
+    for name in pc.ask('theme'):
+        pc.ask(f'theme {name}')
+        pc.ask('lock')
+        pc.keys('a')
+        time.sleep(0.3)
+        pc.shot('lock-' + name.replace(' ', '-'))
+        pc.run('root:loginctl unlock-sessions')
+        until(lambda: locked() is None, 5)
+    pc.ask('theme 16-bit')
+    check('locking leaves nothing behind', open_files() <= files, (files, open_files()))
+
+    # Before it sleeps.
+    check('the computer waits for it before it sleeps', 'Lemnis' in pc.run('systemd-inhibit --list 2>&1'))
+    pc.ask('show-all')
+    pc.rested()
+    open_ = picture('sleep-before')
+    no_errors()
+    # Twice: the second time it waits only if it asked to again.
+    pc.run('root:(sleep 0.5; systemctl suspend; sleep 14; systemctl suspend) > /dev/null 2>&1 &')
+    asleep = until(lambda: pc.qmp('query-status')['status'] == 'suspended', 15)
+    if asleep:
+        time.sleep(1)
+        pc.qmp('system_wakeup')
+    # The bridge does not survive this sleep: from here on by what is seen.
+    seen = []
+    for i in range(12):
+        seen.append(picture(f'sleep-{i}'))
+        time.sleep(0.25)
+    far = [alike(open_, p) for p in seen]
+    check('it sleeps, and wakes locked, with not one look at the canvas', bool(asleep) and min(far) > 0.05, [f'{f:.0%}' for f in far])
+    time.sleep(3)
+    pc.keys('ret')
+    time.sleep(2)
+    check('and opens as before', alike(open_, picture('sleep-after')) < 0.02, f"{alike(open_, picture('sleep-after')):.1%}")
+    asleep = until(lambda: pc.qmp('query-status')['status'] == 'suspended', 25)
+    if asleep:
+        time.sleep(1)
+        pc.qmp('system_wakeup')
+    far = []
+    for i in range(8):
+        far.append(alike(open_, picture(f'sleep-again-{i}')))
+        time.sleep(0.25)
+    check('the next time too', bool(asleep) and min(far) > 0.05, [f'{f:.0%}' for f in far])
+
+
+FORGED = """
+import Gio from 'gi://Gio'; import System from 'system';
+const [name, path, member] = ARGV, bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, null);
+bus.emit_signal(name, path, 'org.freedesktop.login1.Session', member, null);
+bus.flush_sync(null); print('sent');
+"""
+NETWORK = """
+import Gio from 'gi://Gio'; import GLib from 'gi://GLib';
+const xml = `<node><interface name="org.freedesktop.NetworkManager"><property name="PrimaryConnectionType" type="s" access="read"/>
+<property name="PrimaryConnection" type="o" access="read"/></interface>
+<interface name="org.freedesktop.NetworkManager.Connection.Active"><property name="Id" type="s" access="read"/></interface></node>`;
+const info = Gio.DBusNodeInfo.new_for_xml(xml), read = () => GLib.file_get_contents('/tmp/net')[1];
+const kind = () => new TextDecoder().decode(read()).trim();
+const bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, null);
+const get = (b, s, p, i, name) => name === 'Id' ? new GLib.Variant('s', 'Ev Ağı') : name === 'PrimaryConnection'
+    ? new GLib.Variant('o', '/active') : new GLib.Variant('s', kind());
+bus.register_object('/org/freedesktop/NetworkManager', info.interfaces[0], null, get, null);
+bus.register_object('/active', info.interfaces[1], null, get, null);
+Gio.bus_own_name_on_connection(bus, 'org.freedesktop.NetworkManager', 0, null, null);
+let last = kind();
+GLib.timeout_add(0, 200, () => { if (kind() !== last) { last = kind();
+    bus.emit_signal(null, '/org/freedesktop/NetworkManager', 'org.freedesktop.DBus.Properties', 'PropertiesChanged',
+        new GLib.Variant('(sa{sv}as)', ['org.freedesktop.NetworkManager', {PrimaryConnectionType: new GLib.Variant('s', last)}, []])); }
+    return true; });
+new GLib.MainLoop(null, false).run();
+"""
+POLICY = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><policy user="root"><allow own="org.freedesktop.NetworkManager"/></policy>
+<policy context="default"><allow send_destination="org.freedesktop.NetworkManager"/></policy></busconfig>"""
+
+
+def put(text, path, mode=644):
+    pc.run(f'root:echo {base64.b64encode(text.encode()).decode()} | base64 -d > {path}; chmod {mode} {path}')
+
+
+def signs():
+    """What the dock says beside the clock."""
+    until(pc.state, 30)
+    until(lambda: pc.state()['dock']['apps'], 10)
+    signs = lambda: pc.state()['dock']['signs']
+    check('what is not there has no sign', signs() == {}, signs())
+    put(FAKE_SOUND, '/usr/local/bin/wpctl', 755)
+    put(NETWORK, '/tmp/network.js')
+    put(POLICY, '/etc/dbus-1/system.d/network.conf')
+    pc.run('root:echo 802-11-wireless > /tmp/net; systemctl reload dbus-broker; sleep 1; setsid gjs -m /tmp/network.js > /tmp/network.log 2>&1 &')
+    until(lambda: 'NetworkManager' in pc.run('busctl list'), 10)
+    # Lemnis, from its start.
+    pc.run('root:pkill -KILL -t tty1')
+    time.sleep(2)
+    until(lambda: pc.state()['dock']['apps'], 30)
+    s = until(lambda: len(signs()) == 2 and signs(), 5)
+    check('the sound and the network have theirs', bool(s) and s['sound']['says'] == 'Sound: 40%' and s['network']['says'] == 'Wi-Fi: Ev Ağı', signs())
+    pc.run('root:echo 802-3-ethernet > /tmp/net')
+    check('another network is seen at once', bool(until(lambda: signs()['network']['says'] == 'Ev Ağı', 4)), signs())
+    pc.shot('signs-wired')
+    pc.run('root:echo > /tmp/net')
+    check('and none', bool(until(lambda: signs()['network']['says'] == 'No network', 4)), signs())
+    pc.run('root:echo 802-11-wireless > /tmp/net')
+    pc.to(*signs()['sound']['at'])
+    pc.click()
+    check('a press silences', bool(until(lambda: signs()['sound']['says'] == 'Sound: off', 3)), signs())
+    pc.click()
+    until(lambda: signs()['sound']['says'] == 'Sound: 40%', 3)
+    for _ in range(2):
+        pc.button(True, 'wheel-up')
+        pc.button(False, 'wheel-up')
+    check('the wheel turns it up', bool(until(lambda: signs()['sound']['says'] == 'Sound: 50%', 3)), signs())
+    pc.run('echo 20 > /tmp/volume')
+    pc.to(40, 300)
+    time.sleep(0.3)
+    pc.to(*signs()['network']['at'])
+    check('what another changed is seen by one who looks', bool(until(lambda: signs()['sound']['says'] == 'Sound: 20%', 3)), signs())
+    time.sleep(0.3)
+    pc.shot('signs')
+    pc.to(40, 300)
+    notices = lambda: [n['title'] for n in pc.state()['notices']]
+    for i in range(6):
+        tell(title=f'Missed {i}', time=1, actions="['yes', 'Yes']")
+    tell(title='Not worth it', time=1, hints="{'transient': <true>}")
+    check('what nobody saw has a bell', bool(until(lambda: not notices() and 'missed' in signs(), 20)) and
+          signs()['missed']['says'] == '6 notifications missed', signs())
+    pc.shot('signs-missed')
+    pc.to(*signs()['missed']['at'])
+    pc.click()
+    time.sleep(0.3)
+    n = notices()
+    check('a press shows them', n == ['Missed 5', 'Missed 4', 'Missed 3', 'Missed 2'] and not pc.state()['notices'][0]['buttons'], n)
+    pc.shot('missed')
+    pc.to(*pc.state()['notices'][0]['at'])
+    for _ in range(2):
+        pc.button(True, 'wheel-down')
+        pc.button(False, 'wheel-down')
+    time.sleep(0.2)
+    check('the wheel, the older ones', notices()[-1] == 'Missed 0', notices())
+    pc.to(*pc.state()['notices'][0]['close'])
+    pc.click()
+    time.sleep(0.2)
+    check('each can be put away', signs()['missed']['says'] == '5 notifications missed', signs())
+    pc.to(*signs()['missed']['at'])
+    pc.click()
+    time.sleep(0.2)
+    check('another press hides them', notices() == [] and signs()['missed']['says'] == '5 notifications missed', signs())
+    pc.click('right')
+    time.sleep(0.2)
+    check('the right button forgets them', 'missed' not in signs(), signs())
+    for name in pc.ask('theme'):
+        pc.ask(f'theme {name}')
+        tell(title='x', time=1)
+        until(lambda: 'missed' in signs(), 5)
+        time.sleep(0.2)
+        pc.shot('signs-' + name.replace(' ', '-'))
+    no_errors()
+
+
+def no_errors():
+    log = pc.run('cat /tmp/lemnis.log')
+    bad = [l for l in log.splitlines() if any(b in l for b in ('ERROR', 'panicked', 'not drawn', 'cannot notify', 'not listened'))]
+    check('no errors', not bad, ' | '.join(bad[:4]))
+
+
 def told():
     """The system ends it, as when the computer is turned off."""
     until(pc.state, 30)
@@ -729,7 +1012,7 @@ def crash():
 
 
 signal.alarm(900)
-chosen = [p for p in (use, bars, looks, apps, keys, told, crash) if p.__name__ in sys.argv[1:] or not sys.argv[1:]]
+chosen = [p for p in (use, bars, looks, apps, keys, signs, lock, told, crash) if p.__name__ in sys.argv[1:] or not sys.argv[1:]]
 for part in chosen:
     pc = Computer()
     try:

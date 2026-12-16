@@ -4,6 +4,8 @@
 //!
 //!   lemnis [command [argument ...]]     what to open first
 
+#[cfg(feature = "screen")]
+mod auth;
 mod backend;
 mod bar;
 #[cfg(feature = "screen")]
@@ -12,6 +14,8 @@ mod clock;
 mod control;
 mod ending;
 mod input;
+#[cfg(feature = "screen")]
+mod lock;
 mod notices;
 mod picture;
 mod protocols;
@@ -22,6 +26,8 @@ mod settings;
 mod shot;
 mod sound;
 mod state;
+#[cfg(feature = "screen")]
+mod system;
 mod ui;
 mod windowed;
 mod words;
@@ -57,6 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "screen")]
     if !state.backend.windowed() {
         bus::listen(&mut state)?;
+        system::listen(&mut state)?;
     }
     tracing::info!(socket = ?state.socket, "ready");
 

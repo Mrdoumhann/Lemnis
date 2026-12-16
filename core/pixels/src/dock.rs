@@ -1,10 +1,11 @@
 //! The dock: the way to all apps, those kept in it and those open, and the
 //! time. A band along the edge of the screen, or a panel above it.
 
-use crate::{icon, mix, symbol, theme::Style, theme::CHOSEN, Image, Sheet, Theme};
+use crate::{icon, mix, symbol::{self, Symbol}, theme::Style, theme::CHOSEN, Image, Sheet, Theme};
 
 const TILE: i32 = 38;
 const CLOCK: i32 = 46;
+const SIGN: i32 = 22;
 const ROW: i32 = 42;
 /// Above the row of the band: the name of the window in use.
 const NAME: i32 = 15;
@@ -18,6 +19,8 @@ pub enum Spot {
     /// Where all apps are opened from.
     All,
     App(usize),
+    /// One of those beside the clock.
+    Sign(usize),
     /// Of the dock, but nothing to press.
     None,
 }
@@ -31,6 +34,7 @@ pub struct Place {
     pub width: i32,
     pub height: i32,
     pub apps: usize,
+    pub signs: usize,
     /// Where the tiles begin, from its left.
     row: i32,
     top: i32,
@@ -42,17 +46,18 @@ pub fn taken(theme: &Theme) -> i32 {
 }
 
 impl Place {
-    pub fn new(theme: &Theme, screen: (i32, i32), apps: usize) -> Self {
-        let room = (screen.0 - CLOCK - 16) / TILE - 1;
+    pub fn new(theme: &Theme, screen: (i32, i32), apps: usize, signs: usize) -> Self {
+        let beside = signs as i32 * SIGN + CLOCK;
+        let room = (screen.0 - beside - 16) / TILE - 1;
         let apps = apps.min(room.max(0) as usize);
-        let row = (apps as i32 + 1) * TILE + 8 + CLOCK;
+        let row = (apps as i32 + 1) * TILE + 8 + beside;
         let y = screen.1 - taken(theme);
         match theme.band() {
             true => {
                 let side = (screen.0 - row) / 2;
-                Self { x: 0, y, width: screen.0, height: NAME + ROW, apps, row: side, top: NAME }
+                Self { x: 0, y, width: screen.0, height: NAME + ROW, apps, signs, row: side, top: NAME }
             }
-            false => Self { x: (screen.0 - row) / 2, y, width: row, height: ROW, apps, row: 0, top: 0 },
+            false => Self { x: (screen.0 - row) / 2, y, width: row, height: ROW, apps, signs, row: 0, top: 0 },
         }
     }
 
@@ -65,6 +70,15 @@ impl Place {
         (self.x + self.tile(index) + TILE / 2, self.y + self.top + ROW / 2)
     }
 
+    fn sign(&self, index: usize) -> i32 {
+        self.tile(self.apps + 1) + 3 + index as i32 * SIGN
+    }
+
+    /// The middle of a sign, on the screen.
+    pub fn sign_middle(&self, index: usize) -> (i32, i32) {
+        (self.x + self.sign(index) + SIGN / 2, self.y + self.top + ROW / 2)
+    }
+
     /// What is at a point of the screen. None: it is not the dock's.
     pub fn at(&self, x: f64, y: f64) -> Option<Spot> {
         let (x, y) = (x - self.x as f64, y - self.y as f64);
@@ -72,6 +86,10 @@ impl Place {
             return None;
         }
         let along = ((x - self.tile(0) as f64) / TILE as f64).floor();
+        let sign = ((x - self.sign(0) as f64) / SIGN as f64).floor();
+        if y >= self.top as f64 && sign >= 0.0 && sign < self.signs as f64 {
+            return Some(Spot::Sign(sign as usize));
+        }
         if y < self.top as f64 || along < 0.0 || along > self.apps as f64 {
             return Some(Spot::None);
         }
@@ -87,8 +105,17 @@ pub struct Tile<'a> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct Sign {
+    pub symbol: Symbol,
+    /// Something to look at.
+    pub bright: bool,
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Look<'a> {
     pub tiles: &'a [Tile<'a>],
+    pub signs: &'a [Sign],
     pub hover: Option<Spot>,
     /// Of the window in use, or of the app the pointer is on.
     pub name: &'a str,
@@ -138,6 +165,23 @@ pub fn draw(theme: &Theme, place: &Place, look: &Look) -> Sheet {
     }
     let x = place.tile(place.apps + 1) + 1;
     image.fill(x, y + 1, 1, 32, line);
+    for (index, sign) in look.signs.iter().enumerate().take(place.signs) {
+        let x = place.sign(index);
+        if look.hover == Some(Spot::Sign(index)) {
+            image.fill(x + 1, y + 6, SIGN - 2, 22, if band { 0x2c2b3a } else { mix(theme.surface, theme.line, 0.35) });
+        }
+        let wide = sign.symbol.first().map_or(0, |r| r.len()) as i32;
+        let high = sign.symbol.len() as i32;
+        let colour = if sign.bright { accent } else { ink };
+        symbol::draw(image, sign.symbol, x + (SIGN - wide) / 2, y + 17 - high / 2, colour);
+        if sign.count > 0 {
+            // A number would need more room than it is worth: one dot each.
+            for i in 0..sign.count.min(4) as i32 {
+                image.fill(x + SIGN / 2 - sign.count.min(4) as i32 * 2 + i * 4, y + 25, 3, 2, accent);
+            }
+        }
+    }
+    let x = x + place.signs as i32 * SIGN;
     sheet.write(look.time, x + 4, y + 8, CLOCK - 6, true, ink);
     sheet.write(look.date, x + 4, y + 21, CLOCK - 6, true, dim);
     if band {
@@ -204,12 +248,13 @@ mod tests {
     fn what_is_drawn_is_what_is_pressed() {
         let icon = icon::draw(icon::Kind::Any);
         let tiles = vec![Tile { icon: &icon, open: true, in_use: false }; 30];
+        let signs = [0, 1, 9].map(|count| Sign { symbol: symbol::SOUND, bright: false, count });
         for theme in &THEMES {
             for (screen, count) in [((800, 450), 3), ((2560, 720), 8), ((320, 200), 30), ((90, 50), 2), ((800, 450), 0)] {
-                let place = Place::new(theme, screen, count);
-                assert!(place.x >= 0 || screen.0 < 100, "{}", theme.name);
+                let place = Place::new(theme, screen, count, 3);
+                assert!(place.x >= 0 || screen.0 < 200, "{}", theme.name);
                 assert!(place.y + place.height <= screen.1);
-                let look = |hover| Look { tiles: &tiles[..count], hover, name: "Name", time: "14:32", date: "16 Dec" };
+                let look = |hover| Look { tiles: &tiles[..count], signs: &signs, hover, name: "Name", time: "14:32", date: "16 Dec" };
                 let plain = draw(theme, &place, &look(None));
                 for index in 0..place.apps {
                     let over = draw(theme, &place, &look(Some(Spot::App(index))));
@@ -224,6 +269,10 @@ mod tests {
                         let near = [-2.0, 0.0, 2.0].map(|d| place.at((place.x + x) as f64 + 0.5 + d, y));
                         assert!(near.contains(&Some(Spot::App(index))), "{} {x}", theme.name);
                     }
+                }
+                for index in 0..place.signs {
+                    let (x, y) = place.sign_middle(index);
+                    assert_eq!(place.at(x as f64, y as f64), Some(Spot::Sign(index)));
                 }
                 assert_eq!(place.at(place.x as f64 - 1.0, place.y as f64 + 5.0), None);
                 assert_eq!(place.at(screen.0 as f64 / 2.0, place.y as f64 - 1.0), None);

@@ -29,6 +29,7 @@ The window key is Alt in a window and Super on the screen itself
 | Alt + arrows, Alt + Tab | the next window that way, the one longest unused |
 | Alt + F, Alt + Q | fill the screen and back, close |
 | Alt + T | the next theme |
+| Super + L | lock the screen (not in a window) |
 | the keys for the sound | louder, quieter, silent, and the microphone off and on |
 | Print | a picture of the screen; with Alt, of the window in use; with Shift, of what you draw around or the window you click |
 | Alt alone, or Alt + A | the shelf of all apps: type to search, Enter opens, Esc goes back |
@@ -39,6 +40,19 @@ The window key is Alt in a window and Super on the screen itself
 A click opens an app or goes to its window, again to its next one; the middle
 button opens another. The right button keeps an app in the dock or takes it out,
 there and on the shelf. A window with the whole screen covers the dock.
+
+Beside the clock are the sound (a press silences it, the wheel turns it up and
+down, the right button opens the mixer if there is one), the network (a press
+opens `nmtui`) and, when notifications were missed, a bell: a press shows them,
+the right button forgets them.
+
+## The lock
+Super + L, `loginctl lock-session` and the computer's going to sleep lock the
+screen. Nothing of the canvas is drawn then, no app hears of the mouse or the
+keyboard, and only the sound's keys still work. The password is checked by PAM
+with the rules in `/etc/pam.d/lemnis`, or those of `login`. Should Lemnis itself
+fail while it is locked, the session ends with it. From another terminal,
+`loginctl unlock-session` opens it.
 
 ## What apps say
 Notifications come up at the top right, the newest above. A press on one goes to
@@ -93,6 +107,6 @@ card has one monitor and no 3D, so real drivers are not tried there.
   answered in JSON.
 
 ## Not there yet
-Several monitors, X11 apps, sound and network in the dock, the keys for the
-brightness, a lock screen, screen sharing, touch, input
+Several monitors, X11 apps, the keys for the brightness, locking by itself
+after a while, a list of networks, screen sharing, touch, input
 methods, tabs pulled out of browsers, HDR.

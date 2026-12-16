@@ -250,6 +250,10 @@ impl XdgShellHandler for Lemnis {
         let Some(seat) = Seat::<Self>::from_resource(&seat) else { return };
         let kind = PopupKind::Xdg(surface);
         let Ok(root) = find_popup_root_surface(&kind) else { return };
+        if self.locked() {
+            let _ = smithay::desktop::PopupManager::dismiss_popup(&root, &kind);
+            return;
+        }
         let Ok(mut grab) = self.popups.grab_popup(root, kind, &seat, serial) else { return };
         let before = grab.previous_serial().unwrap_or(serial);
         if let Some(keyboard) = seat.get_keyboard() {
@@ -351,7 +355,9 @@ impl SeatHandler for Lemnis {
     }
 
     fn cursor_image(&mut self, _: &Seat<Self>, image: CursorImageStatus) {
-        self.show_cursor(image);
+        if !self.locked() {
+            self.show_cursor(image);
+        }
     }
 
     #[cfg(feature = "screen")]

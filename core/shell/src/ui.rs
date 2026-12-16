@@ -5,7 +5,7 @@
 use std::{path::Path, time::{Instant, SystemTime}};
 
 use lemnis_apps::{App, Places};
-use lemnis_pixels::{dock, icon, notice, shelf, sheet, Image, Sheet, UNIT};
+use lemnis_pixels::{dock, icon, notice, shelf, sheet, symbol, Image, Sheet, UNIT};
 use serde_json::{json, Value};
 use smithay::{
     backend::renderer::gles::{GlesError, GlesRenderer, GlesTexProgram},
@@ -23,6 +23,7 @@ use crate::{
     clock,
     picture::{Crisp, Picture},
     settings,
+    sound::{Ask, Level},
     state::{Lemnis, Placed},
     words::Words,
 };
@@ -89,6 +90,14 @@ struct Shelf {
     rest: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Sign {
+    Missed,
+    #[cfg(feature = "screen")]
+    Network,
+    Sound,
+}
+
 /// One place in the dock: an app, or a window no app is known for.
 struct Item {
     /// The app's id, or what the window calls itself.
@@ -108,6 +117,7 @@ struct DockIs {
     hover: Option<dock::Spot>,
     name: String,
     time: (String, String),
+    signs: Vec<dock::Sign>,
     scan: usize,
 }
 
@@ -139,6 +149,11 @@ pub struct Ui {
     places: usize,
     shelf: Option<Shelf>,
     pub hover: Option<Over>,
+    pub sound: Option<Level>,
+    #[cfg(feature = "screen")]
+    pub network: Option<crate::system::Network>,
+    /// Of the wheel on the sign for the sound, less than a notch.
+    rest: f64,
     armed: Option<(Over, u32)>,
     unknown: Option<Image>,
     dock_drawn: Option<(DockIs, Drawn)>,
@@ -219,6 +234,7 @@ pub fn listen(state: &mut Lemnis) -> Result<(), Box<dyn std::error::Error>> {
     state.read_apps();
     state.handle.insert_source(Timer::from_duration(clock::until_next()), |_, _, state| {
         state.dirty = true;
+        state.ask_sound(Ask::Look);
         TimeoutAction::ToDuration(clock::until_next())
     })?;
     Ok(())
@@ -293,7 +309,7 @@ impl Lemnis {
     }
 
     fn dock_place(&self) -> dock::Place {
-        dock::Place::new(self.theme, self.screen_pixels(), self.ui.places)
+        dock::Place::new(self.theme, self.screen_pixels(), self.ui.places, self.signs().len())
     }
 
     /// Those kept, then the others that are open, in the order they came.
@@ -326,6 +342,80 @@ impl Lemnis {
         items[kept..].sort_by_key(|i| order.iter().position(|id| *id == i.id));
         self.ui.places = items.len();
         items
+    }
+
+    /// Those beside the clock: what is known, and what there is to see.
+    fn signs(&self) -> Vec<Sign> {
+        let mut all = Vec::new();
+        if self.notices.missed() > 0 {
+            all.push(Sign::Missed);
+        }
+        #[cfg(feature = "screen")]
+        if self.ui.network.is_some() {
+            all.push(Sign::Network);
+        }
+        if self.ui.sound.is_some() {
+            all.push(Sign::Sound);
+        }
+        all
+    }
+
+    /// How one looks, and what the dock says of it.
+    fn sign_look(&self, sign: Sign) -> (dock::Sign, String) {
+        let (symbol, count, words) = match sign {
+            Sign::Missed => match self.notices.missed() {
+                1 => (symbol::BELL, 1, "One notification missed".into()),
+                n => (symbol::BELL, n, format!("{n} notifications missed")),
+            },
+            #[cfg(feature = "screen")]
+            Sign::Network => {
+                use crate::system::Kind;
+                let network = self.ui.network.clone().unwrap_or_default();
+                let (symbol, words) = match network.kind {
+                    Kind::None => (symbol::NO_NETWORK, "No network".into()),
+                    Kind::Wireless => (symbol::WIRELESS, format!("Wi-Fi: {}", network.name)),
+                    Kind::Wired => (symbol::WIRED, network.name),
+                };
+                (symbol, 0, words)
+            }
+            Sign::Sound => match self.ui.sound {
+                Some(l) if !l.off => (symbol::SOUND, 0, format!("Sound: {:.0}%", l.value * 100.0)),
+                _ => (symbol::SILENT, 0, "Sound: off".into()),
+            },
+        };
+        (dock::Sign { symbol, bright: sign == Sign::Missed, count }, words)
+    }
+
+    fn press_sign(&mut self, sign: Sign, button: u32) {
+        match (sign, button) {
+            (Sign::Missed, LEFT) => self.toggle_missed(),
+            (Sign::Missed, RIGHT) => self.forget_missed(),
+            (Sign::Sound, LEFT) => self.ask_sound(Ask::Mute),
+            (Sign::Sound, RIGHT) => {
+                let mixers = ["org.pulseaudio.pavucontrol", "pavucontrol"];
+                if let Some(app) = mixers.iter().find_map(|m| lemnis_apps::of_window(&self.ui.apps, m)) {
+                    self.open_app(app);
+                }
+            }
+            // Until Lemnis has a list of its own.
+            #[cfg(feature = "screen")]
+            (Sign::Network, LEFT) => self.spawn(&[terminal(), "-e".into(), "nmtui".into()], None),
+            _ => {}
+        }
+    }
+
+    fn ask_sound(&self, ask: Ask) {
+        if let Some(sound) = &self.sound {
+            let _ = sound.send(ask);
+        }
+    }
+
+    /// As if nobody had ever touched these.
+    #[cfg(feature = "screen")]
+    pub fn close_ui(&mut self) {
+        self.ui.shelf = None;
+        self.ui.armed = None;
+        self.ui.hover = None;
     }
 
     fn press_item(&mut self, index: usize, button: u32) {
@@ -535,6 +625,11 @@ impl Lemnis {
         }
         match armed {
             Over::Dock(dock::Spot::All) if button == LEFT => self.toggle_shelf(),
+            Over::Dock(dock::Spot::Sign(index)) => {
+                if let Some(sign) = self.signs().get(index) {
+                    self.press_sign(*sign, button);
+                }
+            }
             Over::Dock(dock::Spot::App(index)) => {
                 if self.ui.is_open() && button != RIGHT {
                     self.toggle_shelf();
@@ -563,8 +658,18 @@ impl Lemnis {
     }
 
     pub fn ui_wheel(&mut self, steps: f64) {
-        if matches!(self.ui_over(), Some(Over::Shelf(_))) {
-            self.scroll(steps);
+        match self.ui_over() {
+            Some(Over::Shelf(_)) => self.scroll(steps),
+            Some(Over::Notice(..)) if steps != 0.0 => self.scroll_notices(steps > 0.0),
+            Some(Over::Dock(dock::Spot::Sign(index))) if self.signs().get(index) == Some(&Sign::Sound) => {
+                self.ui.rest += steps;
+                let whole = self.ui.rest.trunc();
+                self.ui.rest -= whole;
+                for _ in 0..(whole.abs() as i32).min(5) {
+                    self.ask_sound(if whole < 0.0 { Ask::Up } else { Ask::Down });
+                }
+            }
+            _ => {}
         }
     }
 
@@ -590,6 +695,7 @@ impl Lemnis {
         };
         let name = match hover {
             Some(dock::Spot::All) => "All apps".into(),
+            Some(dock::Spot::Sign(i)) => self.signs().get(i).map(|s| self.sign_look(*s).1).unwrap_or_default(),
             Some(dock::Spot::App(i)) if i < items.len() => match items[i].app {
                 Some(app) => self.ui.apps[app].entry.name.clone(),
                 None => items[i].id.clone(),
@@ -605,6 +711,7 @@ impl Lemnis {
             hover,
             name,
             time: clock::now(),
+            signs: self.signs().into_iter().map(|s| self.sign_look(s).0).collect(),
             scan: self.ui.scan,
         };
         if self.ui.dock_drawn.as_ref().is_some_and(|(was, _)| *was == is) {
@@ -621,7 +728,7 @@ impl Lemnis {
             })
             .collect();
         let look = dock::Look {
-            tiles: &tiles, hover, name: &is.name, time: &is.time.0, date: &is.time.1,
+            tiles: &tiles, signs: &is.signs, hover, name: &is.name, time: &is.time.0, date: &is.time.1,
         };
         let sheet = dock::draw(self.theme, &place, &look);
         let drawn = Drawn::new(
@@ -697,7 +804,13 @@ impl Lemnis {
         let apps: Vec<Value> = items.iter().take(place.apps).enumerate()
             .map(|(i, item)| json!({"id": item.id, "windows": item.windows.len(), "at": at(i + 1)}))
             .collect();
-        json!({"shown": shown, "top": place.y * UNIT, "all": at(0), "apps": apps})
+        let signs: serde_json::Map<String, Value> = self.signs().into_iter().enumerate()
+            .map(|(i, sign)| {
+                let ((x, y), words) = (place.sign_middle(i), self.sign_look(sign).1);
+                (format!("{sign:?}").to_lowercase(), json!({"at": [x * UNIT, y * UNIT], "says": words}))
+            })
+            .collect();
+        json!({"signs": signs, "shown": shown, "top": place.y * UNIT, "all": at(0), "apps": apps})
     }
 
     pub fn describe_shelf(&self) -> Value {

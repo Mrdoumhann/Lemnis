@@ -4,6 +4,7 @@
 //!   state           where the camera and the windows are, as JSON
 //!   fly X Y ZOOM    move the camera
 //!   show-all        everything in view
+//!   lock            as Super+L
 //!   theme [NAME]    the themes there are, or wear one of them
 
 use std::{
@@ -56,6 +57,8 @@ fn answer(stream: UnixStream, state: &mut Lemnis) -> std::io::Result<()> {
     let words: Vec<&str> = line.split_whitespace().collect();
     let reply = match words[..] {
         ["state"] => describe(state),
+        #[cfg(feature = "screen")]
+        ["lock"] => json!({"ok": state.lock()}),
         ["show-all"] => {
             state.show_all();
             json!({"ok": true})
@@ -98,6 +101,10 @@ fn describe(state: &mut Lemnis) -> Value {
             }))
         })
         .collect();
+    #[cfg(feature = "screen")]
+    let locked = state.lock.as_ref().map(|l| l.describe());
+    #[cfg(not(feature = "screen"))]
+    let locked = Value::Null;
     let (c, a, p) = (state.camera, state.area(), state.input.pointer);
     json!({
         "camera": {"x": c.x, "y": c.y, "zoom": c.zoom}, "moving": state.motion.busy(),
@@ -105,5 +112,6 @@ fn describe(state: &mut Lemnis) -> Value {
         "pointer": {"x": p.x, "y": p.y}, "theme": state.theme.name,
         "dock": state.describe_dock(), "shelf": state.describe_shelf(),
         "notices": state.describe_notices(), "level": state.describe_level(), "picking": state.picking(),
+        "locked": locked,
     })
 }
