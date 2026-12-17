@@ -180,7 +180,8 @@ impl Lemnis {
             (l - thick, t, l, b), (r, t, r + thick, b),
             (0, 0, w, t), (0, b, w, h), (0, t, l, b), (r, t, w, b),
         ];
-        let line = lemnis_pixels::theme::CHOSEN;
+        // The same in all themes: it is over a still of the screen.
+        let line: u32 = 0x189fe0;
         let [red, green, blue] = [line >> 16 & 255, line >> 8 & 255, line & 255].map(|v| v as f32 / 255.0);
         ids.iter().zip(boxes).enumerate()
             .filter(|(i, _)| *i >= 4 || from.is_some())

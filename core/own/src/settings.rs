@@ -10,7 +10,7 @@ use std::{
 };
 
 use lemnis_apps::Places;
-use lemnis_pixels::{symbol::{self, Symbol}, theme::Ground, Theme};
+use lemnis_pixels::{symbol::{self, Symbol}, theme::{Ground, Tone}, Theme};
 use lemnis_settings as chosen;
 
 use crate::{
@@ -20,9 +20,10 @@ use crate::{
     window::{App, Button, Held, Key, Press, Wake, Want, TEXT},
 };
 
-const TABS: [(&str, &str); 9] = [
+const TABS: [(&str, &str); 10] = [
     ("look", "Look"), ("theme", "Theme"), ("screen", "Screen"), ("mouse", "Mouse"), ("keyboard", "Keyboard"),
     ("sound", "Sound"), ("network", "Network"), ("apps", "Apps"), ("keys", "Keys"),
+    ("canvas", "Canvas"),
 ];
 const SIDE: i32 = 92;
 
@@ -52,6 +53,34 @@ const JOIN: u16 = 21;
 const KIND: u16 = 22;
 const CHOICE: u16 = 23;
 const LOOK_AGAIN: u16 = 24;
+const HABIT: u16 = 25;
+const CORNER: u16 = 26;
+const OPENS: u16 = 27;
+const OPENING: [(&str, &str); 2] = [("new-width", "Width"), ("new-height", "Height")];
+const SHARES: [(&str, &str); 5] = [
+    ("app", "As the app asks"), ("full", "All of it"), ("three-quarters", "Three quarters"), ("half", "Half"),
+    ("quarter", "A quarter"),
+];
+
+/// How windows and the canvas go along with the mouse: the setting, what it is
+/// called, and what it is when on.
+const HABITS: [(&str, &str, &str); 6] = [
+    ("canvas-drag", "A drag on the canvas draws a box round windows", "select"),
+    ("edge-snap", "A window moved to an edge takes half the screen", "yes"),
+    ("wheel-size", "The wheel sizes a window that is being moved", "yes"),
+    ("grid-snap", "A moved window slides onto the grid", "yes"),
+    ("guides", "Lines show what a moved window is in line with", "yes"),
+    ("dock-perf", "The processor and the memory in the dock", "yes"),
+];
+const CORNERS: [(&str, &str); 4] = [
+    ("corner-top-left", "Top left"), ("corner-top-right", "Top right"),
+    ("corner-bottom-left", "Bottom left"), ("corner-bottom-right", "Bottom right"),
+];
+/// What a corner of the screen can do, and how it is said.
+const DOES: [(&str, &str); 9] = [
+    ("nothing", "Nothing"), ("windows", "Show all windows"), ("reveal", "Spread them out"), ("back", "Previous view"), ("home", "Go home"),
+    ("centre", "Centre the window"), ("tidy", "Tidy up"), ("line-up", "Line up"), ("lock", "Lock"),
+];
 
 const SCALES: [f64; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 const SIZES: [i32; 5] = [16, 24, 32, 48, 64];
@@ -266,6 +295,30 @@ impl Settings {
             page.text(&self.pointers[i], area.x + 8, area.y + 6, area.width - 12);
         }
         page.bar(Area::new(x + width - 4, 196, 3, shown as i32 * ROW), self.first, shown, self.pointers.len());
+    }
+
+    fn draw_canvas(&mut self, page: &mut Page, x: i32, width: i32) {
+        page.heading("Windows", x, 12, width);
+        for (i, (name, text, on)) in HABITS.iter().enumerate() {
+            page.switch(text, x, 28 + i as i32 * 19, width, self.now.get(name) == *on, (HABIT, i));
+        }
+        page.heading("The screen's corners", x, 153, width);
+        for (i, (name, text)) in CORNERS.iter().enumerate() {
+            let y = 169 + i as i32 * 21;
+            let now = self.now.get(name);
+            let does = DOES.iter().find(|(v, _)| *v == now).map_or("Nothing", |(_, t)| t);
+            page.dim(text, x + 4, y + 5, 96);
+            page.wide_button(does, Area::new(x + 104, y, width - 104, 17), false, (CORNER, i));
+        }
+        page.dim("A press goes on to the next one.", x + 4, 257, width);
+        page.heading("A new window", x, 275, width);
+        for (i, (name, text)) in OPENING.iter().enumerate() {
+            let y = 291 + i as i32 * 21;
+            let now = self.now.get(name);
+            let share = SHARES.iter().find(|(v, _)| *v == now).map_or(SHARES[0].1, |(_, t)| t);
+            page.dim(text, x + 4, y + 5, 96);
+            page.wide_button(share, Area::new(x + 104, y, width - 104, 17), false, (OPENS, i));
+        }
     }
 
     fn draw_keyboard(&mut self, page: &mut Page, x: i32, width: i32) {
@@ -489,6 +542,11 @@ fn small(page: &mut Page, theme: &Theme, area: Area, used: bool) {
     for px in (left + step / 2..right).step_by(step as usize) {
         match theme.pattern {
             Ground::Plain => {}
+            // Some signs of it, where they have got to.
+            Ground::Rain => (0..5).for_each(|i| {
+                let py = top + (px * 7 % 40 + i * 9) % (bottom - top - 6).max(1);
+                page.fill(Area::new(px, py, 3, 5), lemnis_pixels::mix(theme.ground, theme.dot, 0.2 + 0.2 * i as f32));
+            }),
             Ground::Lines => page.fill(Area::new(px, top, 1, bottom - top), theme.dot),
             Ground::Slants | Ground::Board => (top + step / 2..bottom).step_by(step as usize)
                 .for_each(|py| page.fill(Area::new(px - 1, py - 1, 3, 3), theme.dot)),
@@ -498,7 +556,8 @@ fn small(page: &mut Page, theme: &Theme, area: Area, used: bool) {
     let (wx, wy, ww, wh) = (x + 10, y + 9, w - 20, h - 34);
     page.fill(Area::new(wx - 1, wy - 1, ww + 2, wh + 2), theme.edge(true));
     page.fill(Area::new(wx, wy, ww, wh), theme.surface);
-    let bar = if theme.band() { 0x101017 } else { lemnis_pixels::mix(theme.surface, theme.accent, 0.3) };
+    let set = theme.is_set(Tone::BarFace);
+    let bar = if theme.band() || set { theme.tone(Tone::BarFace) } else { lemnis_pixels::mix(theme.surface, theme.accent, 0.3) };
     page.fill(Area::new(wx, wy, ww, 7), bar);
     if theme.band() {
         page.sheet.image.lean(wx + 2, wy + 1, ww / 2, 5, theme.accent);
@@ -527,7 +586,7 @@ impl App for Settings {
 
     fn draw(&mut self, page: &mut Page) {
         self.height = page.height;
-        let side = page.shade(0.05);
+        let side = self.theme.tone(Tone::SideBack);
         page.fill(Area::new(0, 0, SIDE, page.height), side);
         let line = page.shade(0.2);
         page.fill(Area::new(SIDE, 0, 1, page.height), line);
@@ -542,6 +601,7 @@ impl App for Settings {
             "theme" => self.editor.draw(page, self.theme, x, width),
             "screen" => self.draw_screen(page, x, width),
             "mouse" => self.draw_mouse(page, x, width),
+            "canvas" => self.draw_canvas(page, x, width),
             "keyboard" => self.draw_keyboard(page, x, width),
             "sound" => self.draw_sound(page, x, width),
             "network" => self.draw_network(page, x, width),
@@ -557,6 +617,24 @@ impl App for Settings {
         let i = press.spot.1;
         match press.spot.0 {
             TAB => self.open(i),
+            HABIT => {
+                let (name, _, on) = HABITS[i.min(HABITS.len() - 1)];
+                let off = if on == "select" { "pan" } else { "no" };
+                let to = if self.now.get(name) == on { off } else { on };
+                self.choose(name, to);
+            }
+            OPENS => {
+                let (name, _) = OPENING[i.min(1)];
+                let now = self.now.get(name);
+                let next = SHARES.iter().position(|(v, _)| *v == now).map_or(1, |at| (at + 1) % SHARES.len());
+                self.choose(name, SHARES[next].0);
+            }
+            CORNER => {
+                let (name, _) = CORNERS[i.min(CORNERS.len() - 1)];
+                let now = self.now.get(name);
+                let next = DOES.iter().position(|(v, _)| *v == now).map_or(1, |at| (at + 1) % DOES.len());
+                self.choose(name, DOES[next].0);
+            }
             THEME => {
                 if let Some(theme) = chosen::themes().get(i) {
                     self.choose("theme", theme.name);
@@ -647,7 +725,7 @@ impl App for Settings {
     }
 
     fn typed(&mut self, key: Key, held: Held) {
-        if held.ctrl {
+        if held.ctrl && (TABS[self.tab].0 != "theme" || key == Key::Letter('v')) {
             if key == Key::Letter('v') {
                 self.wants.push(Want::Paste);
             }
@@ -666,7 +744,8 @@ impl App for Settings {
             }
             return;
         }
-        if self.editor.is_writing() {
+        let themes = TABS[self.tab].0 == "theme";
+        if self.editor.is_writing() || themes && (held.ctrl || key == Key::Escape) {
             if let Some(name) = self.editor.typed(self.theme, key, held) {
                 self.choose("theme", &name);
             }
@@ -687,7 +766,7 @@ impl App for Settings {
     fn wheel(&mut self, steps: f64, at: (i32, i32), _: Held) {
         let count = match TABS[self.tab].0 {
             _ if at.0 < SIDE => return,
-            "theme" => return self.editor.wheel(steps, self.height),
+            "theme" => return self.editor.wheel(self.theme, steps, self.height),
             "mouse" => self.pointers.len(),
             "keyboard" => self.layout_rows().len(),
             "apps" => self.apps.iter().filter(|a| a.kind == self.kind).count(),
@@ -746,6 +825,9 @@ impl App for Settings {
 
     fn given(&mut self, _: &'static str, data: Vec<u8>, _: Option<(i32, i32)>) {
         let text = String::from_utf8_lossy(&data);
+        if TABS[self.tab].0 == "theme" && self.editor.is_writing() {
+            return self.editor.pasted(&text);
+        }
         text.trim().chars().filter(|c| !c.is_control()).for_each(|c| self.typed(Key::Letter(c), Held::default()));
     }
 

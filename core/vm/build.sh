@@ -24,4 +24,4 @@ for program in lemnis lemnis-own; do
     cp "$out/cargo/target/release/$program" "$out/share/$program.new"
     mv "$out/share/$program.new" "$out/share/$program"
 done
-cp own/desktop/* "$out/share/"
+cp own/desktop/* vm/sign.js "$out/share/"

@@ -690,7 +690,7 @@ pub fn when(seconds: i64) -> libc::tm {
     }
 }
 
-fn trash(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn trash(path: &Path) -> io::Result<PathBuf> {
     let home = home_trash().ok_or_else(|| io::Error::other("there is no home folder"))?;
     let path = &std::path::absolute(path)?;
     if path.starts_with(&home) || home.starts_with(path) {

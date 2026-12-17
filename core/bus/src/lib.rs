@@ -263,6 +263,10 @@ impl Message {
         unsafe { right(sd_bus_message_close_container(self.0)).map(|_| ()) }
     }
 
+    pub fn add_signed(&self, value: i32) -> Result<(), Wrong> {
+        unsafe { right(sd_bus_message_append_basic(self.0, b'i' as c_char, (&raw const value).cast())).map(|_| ()) }
+    }
+
     pub fn add_truth(&self, value: bool) -> Result<(), Wrong> {
         let value = value as c_int;
         unsafe { right(sd_bus_message_append_basic(self.0, b'b' as c_char, (&raw const value).cast())).map(|_| ()) }
@@ -343,6 +347,23 @@ impl Bus {
             // Who is not there is not started for this.
             right(sd_bus_message_set_auto_start(m.0, 0))?;
             with.iter().try_for_each(|w| m.add_text(w))?;
+            right(sd_bus_call(self.0, m.0, 5_000_000, ptr::null_mut(), &mut answer))?;
+        }
+        Ok(Message(answer))
+    }
+
+    /// Ask with what `fill` puts in, and wait for the answer.
+    pub fn ask(&self, to: &str, path: &str, interface: &str, member: &str,
+        fill: impl FnOnce(&Message) -> Result<(), Wrong>) -> Result<Message, Wrong> {
+        let (to, path, interface, member) = (words(to), words(path), words(interface), words(member));
+        let (mut m, mut answer) = (ptr::null_mut(), ptr::null_mut());
+        unsafe {
+            right(sd_bus_message_new_method_call(
+                self.0, &mut m, to.as_ptr(), path.as_ptr(), interface.as_ptr(), member.as_ptr(),
+            ))?;
+            let m = Message(m);
+            right(sd_bus_message_set_auto_start(m.0, 0))?;
+            fill(&m)?;
             right(sd_bus_call(self.0, m.0, 5_000_000, ptr::null_mut(), &mut answer))?;
         }
         Ok(Message(answer))

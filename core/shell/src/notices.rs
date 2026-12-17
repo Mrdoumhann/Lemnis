@@ -3,6 +3,7 @@
 
 use std::{path::PathBuf, time::{Duration, Instant}};
 
+use lemnis_pixels::theme::Num;
 use lemnis_pixels::{icon, notice::{self, Place, Spot}, symbol, Image, UNIT};
 use serde_json::{json, Value};
 use smithay::{
@@ -108,7 +109,7 @@ impl Notices {
 impl Lemnis {
     /// Show one, in the place of that with its id. 0: it has none yet.
     pub fn notify(&mut self, mut notice: Notice) -> u32 {
-        let lines = notice::lines(&notice.body);
+        let lines = notice::lines(self.theme, &notice.body);
         let left = match notice.stay {
             Stay::Usual if notice.urgent => None,
             Stay::Usual => Some(USUAL + Duration::from_secs(lines.len() as u64)),
@@ -277,7 +278,7 @@ impl Lemnis {
             if whole && !notice.urgent && notice.file.is_none() {
                 continue;
             }
-            let place = Place::new(width - notice::WIDTH - MARGIN, y, card.lines.len(), notice.buttons.len());
+            let place = Place::new(self.theme, width - self.theme.n(Num::NoticeWidth) - MARGIN, y, card.lines.len(), notice.buttons.len());
             y += place.height + 6;
             if all.len() == SHOWN || (y > height && !all.is_empty()) {
                 break;

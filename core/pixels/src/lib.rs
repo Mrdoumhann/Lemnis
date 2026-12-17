@@ -6,9 +6,12 @@ pub mod bar;
 pub mod dock;
 pub mod font;
 pub mod icon;
+#[cfg(test)]
+mod knobs;
 pub mod list;
 pub mod lock;
 pub mod notice;
+pub mod props;
 pub mod shelf;
 pub mod sheet;
 pub mod symbol;
@@ -69,6 +72,8 @@ pub struct Image {
     high: i32,
     /// Edges drawn smooth, not in steps.
     pub smooth: bool,
+    /// How far across a leaning side goes for each one down.
+    pub slope: f64,
     /// 0xAARRGGBB, row by row.
     pixels: Vec<u32>,
 }
@@ -84,18 +89,25 @@ impl Image {
         let density = density.clamp(0.25, 16.0);
         let side = |v: i32| ((v as f64 * density).round() as i32).max(1);
         let (wide, high) = (side(width), side(height));
-        Self { width, height, density, wide, high, smooth: false, pixels: vec![0; (wide * high) as usize] }
+        Self { width, height, density, wide, high, smooth: false, slope: 0.5, pixels: vec![0; (wide * high) as usize] }
     }
 
     /// From 0xAARRGGBB, row by row.
     pub fn from_pixels(width: i32, height: i32, pixels: Vec<u32>) -> Option<Self> {
         let right = width > 0 && height > 0 && pixels.len() == (width * height) as usize;
         let (wide, high, density, smooth) = (width, height, 1.0, false);
-        right.then_some(Self { width, height, density, wide, high, smooth, pixels })
+        right.then_some(Self { width, height, density, wide, high, smooth, slope: 0.5, pixels })
     }
 
     pub fn density(&self) -> f64 {
         self.density
+    }
+
+    /// The same picture, to be drawn so wide and high.
+    pub fn drawn_at(&self, side: i32) -> Self {
+        let side = side.max(1);
+        let density = self.wide as f64 / side as f64;
+        Self { width: side, height: (self.high as f64 / density).round() as i32, density, ..self.clone() }
     }
 
     /// In the screen's pixels.
@@ -360,18 +372,18 @@ impl Image {
     pub fn lean(&mut self, x: i32, y: i32, width: i32, height: i32, colour: Colour) {
         if !self.smooth {
             for i in 0..height {
-                self.fill(x + (height - 1 - i) / 2, y + i, width, 1, colour);
+                self.fill(x + ((height - 1 - i) as f64 * self.slope) as i32, y + i, width, 1, colour);
             }
             return;
         }
-        // Its sides go half a pixel across for each one down, as the steps do.
-        let d = self.density;
+        // Its sides go across as far for each one down as the steps do.
+        let (d, slope) = (self.density, self.slope);
         let (top, bottom) = (y as f64 * d, (y + height) as f64 * d);
-        let left = |py: f64| (x as f64 + (height as f64 - (py / d - y as f64)) / 2.0) * d;
+        let left = |py: f64| (x as f64 + (height as f64 - (py / d - y as f64)) * slope) * d;
         let w = width as f64 * d;
         // How far a pixel is from a side, across it rather than along the row.
-        let slant = (1.0f64 + 0.25).sqrt();
-        let (x0, x1) = (x as f64, (x + width) as f64 + height as f64 / 2.0);
+        let slant = (1.0f64 + slope * slope).sqrt();
+        let (x0, x1) = (x as f64, (x + width) as f64 + height as f64 * slope);
         self.fill_shape((x0, y as f64, x1, (y + height) as f64), colour, |px, py| {
             let l = left(py);
             let across = ((l - px).max(px - l - w)) / slant;

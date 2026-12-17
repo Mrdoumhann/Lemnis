@@ -1,9 +1,13 @@
 //! Drawing the canvas: its pattern, the windows at the camera's zoom with their
 //! frames, the mark of the one in use, and what hangs on the pointer.
 
+use std::time::Duration;
+use smithay::reexports::calloop::{timer::{TimeoutAction, Timer}, LoopHandle};
 use std::{collections::HashMap, sync::Mutex};
 
 use lemnis_canvas::camera::grid_spacing;
+use crate::arrange::Seen;
+use lemnis_pixels::theme::{Num, Tone};
 use lemnis_pixels::{mix, theme::{Edges, Ground, Mark}, Colour, UNIT};
 use lemnis_words::Words;
 use smithay::{
@@ -32,7 +36,7 @@ use smithay::{
 use crate::{
     bar::{self, Bar, Look, Part},
     picture::{self, Crisp},
-    round::{self, Cut, Ring},
+    round::{self, Cut, Ring, Shadow},
     state::{Lemnis, Placed},
 
 };
@@ -47,6 +51,7 @@ smithay::backend::renderer::element::render_elements! {
     Named=MemoryRenderBufferRenderElement<GlesRenderer>,
     Cut=Cut,
     Ring=Ring,
+    Shadow=Shadow,
 }
 
 /// Marks on whole screen pixels, counted from the element's top left.
@@ -66,6 +71,97 @@ uniform float blend;
 // 1: a picture is behind, only the marks are drawn.
 uniform float see;
 uniform vec3 ink;
+// Seconds, for what moves.
+uniform float time;
+
+float hash(vec2 v) {
+    return fract(sin(dot(v, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+// The signs: 5 by 7 dots, two rows of five bits in each number, the top row
+// first (digits, katakana and marks, as the extension has them).
+vec4 glyph(float n) {
+    if (n < 0.5) return vec4(558.0, 697.0, 563.0, 14.0);
+    if (n < 1.5) return vec4(196.0, 132.0, 132.0, 14.0);
+    if (n < 2.5) return vec4(558.0, 272.0, 68.0, 31.0);
+    if (n < 3.5) return vec4(287.0, 260.0, 560.0, 14.0);
+    if (n < 4.5) return vec4(392.0, 298.0, 287.0, 8.0);
+    if (n < 5.5) return vec4(63.0, 527.0, 560.0, 14.0);
+    if (n < 6.5) return vec4(76.0, 481.0, 561.0, 14.0);
+    if (n < 7.5) return vec4(543.0, 136.0, 66.0, 2.0);
+    if (n < 8.5) return vec4(558.0, 465.0, 561.0, 14.0);
+    if (n < 9.5) return vec4(558.0, 977.0, 272.0, 6.0);
+    if (n < 10.5) return vec4(543.0, 404.0, 132.0, 2.0);
+    if (n < 11.5) return vec4(272.0, 196.0, 133.0, 4.0);
+    if (n < 12.5) return vec4(996.0, 561.0, 272.0, 4.0);
+    if (n < 13.5) return vec4(992.0, 132.0, 132.0, 31.0);
+    if (n < 14.5) return vec4(1000.0, 392.0, 298.0, 8.0);
+    if (n < 15.5) return vec4(994.0, 594.0, 594.0, 25.0);
+    if (n < 16.5) return vec4(996.0, 996.0, 132.0, 4.0);
+    if (n < 17.5) return vec4(960.0, 562.0, 272.0, 6.0);
+    if (n < 18.5) return vec4(962.0, 265.0, 264.0, 4.0);
+    if (n < 19.5) return vec4(992.0, 528.0, 528.0, 31.0);
+    if (n < 20.5) return vec4(1002.0, 330.0, 272.0, 4.0);
+    if (n < 21.5) return vec4(96.0, 624.0, 272.0, 7.0);
+    if (n < 22.5) return vec4(543.0, 136.0, 554.0, 0.0);
+    if (n < 23.5) return vec4(994.0, 338.0, 66.0, 30.0);
+    if (n < 24.5) return vec4(606.0, 789.0, 272.0, 6.0);
+    if (n < 25.5) return vec4(14.0, 159.0, 132.0, 2.0);
+    if (n < 26.5) return vec4(66.0, 194.0, 74.0, 2.0);
+    if (n < 27.5) return vec4(132.0, 159.0, 68.0, 1.0);
+    if (n < 28.5) return vec4(448.0, 0.0, 992.0, 0.0);
+    if (n < 29.5) return vec4(543.0, 138.0, 42.0, 0.0);
+    if (n < 30.5) return vec4(996.0, 136.0, 686.0, 4.0);
+    if (n < 31.5) return vec4(68.0, 545.0, 561.0, 0.0);
+    if (n < 32.5) return vec4(132.0, 330.0, 561.0, 0.0);
+    if (n < 33.5) return vec4(543.0, 272.0, 68.0, 1.0);
+    if (n < 34.5) return vec4(64.0, 261.0, 528.0, 0.0);
+    if (n < 35.5) return vec4(996.0, 676.0, 149.0, 4.0);
+    if (n < 36.5) return vec4(992.0, 272.0, 138.0, 8.0);
+    if (n < 37.5) return vec4(0.0, 4.0, 128.0, 0.0);
+    if (n < 38.5) return vec4(0.0, 31.0, 31.0, 0.0);
+    if (n < 39.5) return vec4(672.0, 1006.0, 686.0, 0.0);
+    if (n < 40.5) return vec4(128.0, 996.0, 132.0, 0.0);
+    if (n < 41.5) return vec4(136.0, 34.0, 130.0, 8.0);
+    if (n < 42.5) return vec4(130.0, 520.0, 136.0, 2.0);
+    if (n < 43.5) return vec4(330.0, 351.0, 351.0, 10.0);
+    return vec4(0.0);
+}
+
+// Digital rain: a grid of cells; in each column two drops fall, lighting
+// cells that then fade. Each cell shows a sign that changes.
+// How much of the ink, and how far towards white for the one that leads.
+vec2 rain(vec2 p, vec2 cellsize) {
+    vec2 cell = floor(p / cellsize);
+    float rows = ceil(pixels.y / cellsize.y);
+    float light = 0.0;
+    float head = 0.0;
+    for (int i = 0; i < 2; i++) {
+        vec2 seed = vec2(cell.x, float(i) * 37.0 + 5.0);
+        float speed = 5.0 + 11.0 * hash(seed);
+        float trail = 8.0 + 22.0 * hash(seed + 3.3);
+        float cycle = rows + trail + 20.0 * hash(seed + 9.1);
+        float front = mod(time * speed + cycle * hash(seed + 1.7), cycle);
+        float behind = front - cell.y;
+        if (behind >= 0.0 && behind < trail) {
+            light = max(light, pow(1.0 - behind / trail, 1.35) * (i == 0 ? 1.0 : 0.7));
+            head = max(head, 1.0 - step(1.0, behind));
+        }
+    }
+    if (light <= 0.0) return vec2(0.0);
+    vec2 inside = p / cellsize - cell;
+    vec2 at = floor((inside - vec2(0.12, 0.08)) / vec2(0.76, 0.84) * vec2(5.0, 7.0));
+    if (at.x < 0.0 || at.x > 4.0 || at.y < 0.0 || at.y > 6.0) return vec2(0.0);
+    float rate = head > 0.5 ? 9.0 : 0.15 + 1.6 * pow(hash(cell + 21.0), 3.0);
+    float turn = floor(time * rate + 10.0 * hash(cell + 4.4));
+    vec4 sign = glyph(floor(hash(cell + vec2(turn * 0.37, turn * 0.91)) * 44.0));
+    float two = floor(at.y / 2.0);
+    float rows_of = two < 0.5 ? sign.x : two < 1.5 ? sign.y : two < 2.5 ? sign.z : sign.w;
+    // Mirrored, as in the film.
+    float bit = 4.0 - at.x + 5.0 * mod(at.y, 2.0);
+    float dot = mod(floor(rows_of / exp2(bit) + 0.001), 2.0);
+    return vec2(light * dot, head);
+}
 
 // How far the pixel is past the mark nearest to it; below 0 before it.
 vec2 past(vec2 p) {
@@ -79,7 +175,13 @@ void main() {
     vec2 on = step(0.0, d) * step(d, vec2(mark - 1.0));
     vec2 around = step(-mark, d) * step(d, vec2(2.0 * mark - 1.0));
     float shown = 0.0;
-    if (pattern > 4.5) {
+    float head = 0.0;
+    if (pattern > 5.5) {
+        // Cells of 14 by 20 of the screen's pixels, larger on a finer one.
+        vec2 lit = rain(p, vec2(7.0, 10.0) * mark);
+        shown = lit.x;
+        head = lit.y;
+    } else if (pattern > 4.5) {
         float along = mod(p.x + p.y + offset.x + offset.y, spacing);
         shown = step(along, mark - 1.0);
     } else if (pattern > 3.5) {
@@ -94,7 +196,8 @@ void main() {
     else if (blend > 1.5) t = v_coords.x;
     else if (blend > 0.5) t = v_coords.y;
     vec3 back = mix(ground, ground2, t);
-    vec4 colour = see > 0.5 ? vec4(ink, 1.0) * min(shown * 2.0, 1.0) : vec4(mix(back, ink, shown), 1.0);
+    vec3 mark_colour = mix(ink, vec3(1.0), head * 0.65);
+    vec4 colour = see > 0.5 ? vec4(mark_colour, 1.0) * min(shown * 2.0, 1.0) : vec4(mix(back, mark_colour, shown), 1.0);
     gl_FragColor = colour * alpha;
 }
 "#;
@@ -109,9 +212,12 @@ pub struct Scene {
     /// For windows with round corners, and their lines.
     cut: GlesTexProgram,
     ring: GlesPixelProgram,
+    shadow: GlesPixelProgram,
     pub words: Words,
     /// Of the mark around the window in use.
     marks: [Id; 8],
+    /// Of what is over the windows while one is moved.
+    moving: Vec<Id>,
     cursor: Option<CursorIcon>,
     /// The theme's pictures of the pointer, as they were asked for.
     pointers: HashMap<CursorIcon, Option<Pointer>>,
@@ -124,12 +230,13 @@ impl Scene {
         let colour = |name| UniformName::new(name, UniformType::_3f);
         let grid = renderer.compile_custom_pixel_shader(GRID, &[
             pair("pixels"), pair("offset"), float("spacing"), float("mark"), float("pattern"),
-            colour("ground"), colour("ground2"), float("blend"), float("see"), colour("ink"),
+            colour("ground"), colour("ground2"), float("blend"), float("time"), float("see"), colour("ink"),
         ])?;
         let (cut, ring) = round::programs(renderer)?;
         Ok(Self {
             cut,
             ring,
+            shadow: round::shadow_program(renderer)?,
             damage: OutputDamageTracker::from_output(output),
             grid: PixelShaderElement::new(
                 grid.clone(), Rectangle::default(), None, 1.0, vec![], Kind::Unspecified,
@@ -139,6 +246,7 @@ impl Scene {
             crisp: picture::program(renderer)?,
             words: Words::default(),
             marks: std::array::from_fn(|_| Id::new()),
+            moving: Vec::new(),
             cursor: None,
             pointers: HashMap::new(),
         })
@@ -195,10 +303,11 @@ impl Frame {
             (far(at.x, camera.0), far(at.y, camera.1)).into(),
             (long(size.w), long(size.h)).into(),
         );
-        let edge = long(bar::EDGE).max(1);
+        let line = bar::edge(p.theme);
+        let edge = long(line).max(1);
         let top = far(at.y - p.bar_height(), camera.1);
         // An odd width leaves half a pixel over; the line on the right has it.
-        let over = long(p.bar.as_ref().map_or(0, |b| b.width - size.w - 2 * bar::EDGE).max(0));
+        let over = long(p.bar.as_ref().map_or(0, |b| b.width - size.w - 2 * line).max(0));
         let bar = Rectangle::new(
             (window.loc.x - edge, top).into(),
             (window.size.w + 2 * edge + over, window.loc.y - top).into(),
@@ -224,15 +333,10 @@ impl Frame {
         ]
     }
 
-    /// To the right and below, as if it were a sheet a little above the canvas.
-    fn shadow(&self, unit: f64) -> [Rectangle<i32, Physical>; 2] {
-        let by = (4.0 * UNIT as f64 * unit).round() as i32;
+    /// All of the window with its bar and line.
+    fn outline(&self) -> Rectangle<i32, Physical> {
         let (left, top) = (self.bar.loc.x, self.bar.loc.y);
-        let (right, bottom) = (left + self.bar.size.w, self.bottom() + self.edge);
-        [
-            area(right, top + by, right + by, bottom + by),
-            area(left + by, bottom, right, bottom + by),
-        ]
+        area(left, top, left + self.bar.size.w, self.bottom() + self.edge)
     }
 
     /// The mark of the window in use: as thick on the screen at any zoom. The
@@ -311,7 +415,7 @@ impl View<'_> {
         // Round below as the bar is above, in themes with round corners.
         let round = self.theme.edges == Edges::Round && p.bar_height() > 0 && !p.fullscreen;
         if round {
-            let outer = self.theme.radius(bar::HEIGHT / UNIT) * UNIT as f64 * scale.x * zoom;
+            let outer = self.theme.radius(bar::height(self.theme) / UNIT) * UNIT as f64 * scale.x * zoom;
             frame.round = (outer - frame.edge as f64).max(0.0);
         }
         above(&frame, elements);
@@ -363,6 +467,9 @@ impl Lemnis {
 
     pub fn put_on(&mut self, theme: &'static lemnis_pixels::Theme) {
         self.theme = theme;
+        for p in &mut self.windows {
+            p.theme = theme;
+        }
         self.refit();
         self.dirty = true;
     }
@@ -377,6 +484,20 @@ impl Lemnis {
     pub fn forget_pointers(&mut self) {
         self.scene.pointers.clear();
         self.dirty = true;
+    }
+
+    /// While the canvas rains it is drawn thirty times a second; not under a
+    /// window that fills the screen, nor behind the lock.
+    pub fn keep_raining(handle: &LoopHandle<'static, Lemnis>) -> Result<(), Box<dyn std::error::Error>> {
+        handle.insert_source(Timer::immediate(), |_, _, state: &mut Lemnis| {
+            let covered = state.focused.as_ref().and_then(|w| state.placed(w)).is_some_and(|p| p.fullscreen);
+            #[cfg(feature = "screen")]
+            let covered = covered || state.locked();
+            let rains = state.theme.pattern == Ground::Rain && !covered;
+            state.dirty |= rains;
+            TimeoutAction::ToDuration(Duration::from_millis(if rains { 33 } else { 500 }))
+        })?;
+        Ok(())
     }
 
     fn update_grid(&mut self) {
@@ -400,6 +521,12 @@ impl Lemnis {
                 _ => 2.0,
             },
         ];
+        // The rain falls: drawn anew each time it is asked for. It does not
+        // move with the view.
+        let is = match theme.pattern {
+            Ground::Rain => [is[0], is[1], 0.0, 0.0, self.start.elapsed().as_secs_f32() % 3600.0, is[5]],
+            _ => is,
+        };
         if self.scene.grid_is == Some((is, theme, picture)) {
             return;
         }
@@ -410,6 +537,7 @@ impl Lemnis {
             Ground::Crosses => (2.0, theme.dot),
             Ground::Lines | Ground::Slants => (if theme.pattern == Ground::Lines { 3.0 } else { 5.0 }, mix(theme.ground, theme.dot, 0.5)),
             Ground::Board => (4.0, theme.dot),
+            Ground::Rain => (6.0, theme.dot),
         };
         let blend = theme.blend as usize as f32;
         let full = Rectangle::from_size((area.width.ceil() as i32, area.height.ceil() as i32).into());
@@ -424,6 +552,7 @@ impl Lemnis {
             Uniform::new("blend", blend),
             Uniform::new("see", if see { 1.0 } else { 0.0 }),
             Uniform::new("ink", rgb(ink)),
+            Uniform::new("time", if theme.pattern == Ground::Rain { is[4] } else { 0.0 }),
         ];
         // On a picture it is not opaque: what is under it is drawn.
         self.scene.grid.resize(full, (!picture).then(|| vec![full]));
@@ -526,7 +655,12 @@ impl Lemnis {
             None => vec![grid.into()],
         };
         let (crisp, marks) = (self.scene.crisp.clone(), self.scene.marks.clone());
+        if self.scene.moving.len() < self.marks.len() {
+            self.scene.moving.resize_with(self.marks.len(), Id::new);
+        }
+        let moving: Vec<(Id, Seen)> = self.scene.moving.iter().cloned().zip(self.marks.iter().copied()).collect();
         let (cut, ring) = (self.scene.cut.clone(), self.scene.ring.clone());
+        let shade_of = self.scene.shadow.clone();
         self.backend.show(&mut self.scene.damage, |renderer| {
             // The topmost first.
             let mut elements: Vec<Element> = Vec::new();
@@ -560,6 +694,17 @@ impl Lemnis {
             let pointers = elements.len();
             elements.extend(shade);
             elements.extend(ui.into_iter().map(Element::Crisp));
+            for (id, mark) in &moving {
+                let px = |v: f64| (v * scale.x).round() as i32;
+                let a = mark.area;
+                let area = Rectangle::new((px(a.x), px(a.y)).into(), (px(a.width).max(1), px(a.height).max(1)).into());
+                let [r, g, b] = rgb(theme.accent);
+                // Premultiplied, as all of them are.
+                let colour = Color32F::new(r * mark.alpha, g * mark.alpha, b * mark.alpha, mark.alpha);
+                let commit = (px(a.x) as usize).wrapping_mul(31).wrapping_add(px(a.y) as usize).wrapping_mul(31)
+                    .wrapping_add(px(a.width + a.height) as usize).wrapping_add(theme.accent as usize);
+                elements.push(SolidColorRenderElement::new(id.clone(), area, commit, colour, Kind::Unspecified).into());
+            }
             for p in windows.iter().rev() {
                 let view = View { camera: (camera.x, camera.y), zoom, scale, theme, crisp: &crisp, cut: &cut, ring: &ring };
                 let used = focused.as_ref() == Some(&p.window);
@@ -570,9 +715,13 @@ impl Lemnis {
                     }
                 }) else { continue };
                 if theme.shadow && p.bar_height() > 0 {
-                    let colour = mix(theme.ground, 0x000000, if theme.light { 0.45 } else { 0.75 });
-                    for (id, area) in p.lines[3..].iter().zip(frame.shadow(scale.x * zoom)) {
-                        elements.push(plain(id, area, colour));
+                    let unit = UNIT as f64 * scale.x * zoom;
+                    let far = theme.n(Num::ShadowOffset) as f64 * unit;
+                    let soft = theme.n(Num::ShadowSoft) as f64 * unit;
+                    if far > 0.0 || soft > 0.0 {
+                        let round = theme.radius(bar::height(theme) / UNIT) * unit;
+                        let shadow = Shadow::new(&p.lines[3], frame.outline(), round, far, soft, theme.tone(Tone::Shadow), &shade_of);
+                        elements.push(Element::Shadow(shadow));
                     }
                 }
             }

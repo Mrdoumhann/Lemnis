@@ -121,14 +121,14 @@ class Computer:
         self.button(True, which)
         self.button(False, which)
 
-    def drag(self, start, end, steps=20):
+    def drag(self, start, end, steps=20, which='left'):
         self.to(*start)
         time.sleep(0.1)
-        self.button(True)
+        self.button(True, which)
         for i in range(1, steps + 1):
             self.to(*(a + (b - a) * i / steps for a, b in zip(start, end)))
         time.sleep(0.2)
-        self.button(False)
+        self.button(False, which)
         time.sleep(0.2)
 
     def keys(self, *names):

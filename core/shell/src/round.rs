@@ -290,3 +290,117 @@ impl RenderElement<GlesRenderer> for Ring {
         frame.render_pixel_shader_to(&self.program, src, dst, size, Some(damage), 1.0, &uniforms)
     }
 }
+
+/// The shadow of a sheet a little above the canvas: its own shape, moved down
+/// and right, fading out over `soft`.
+const SHADOW: &str = r#"
+precision highp float;
+varying vec2 v_coords;
+uniform vec2 size;
+uniform float alpha;
+uniform vec4 shape;
+uniform vec4 hole;
+uniform float radius;
+uniform float soft;
+uniform vec3 colour;
+
+float out_of(vec4 box) {
+    vec2 half_size = box.zw * 0.5;
+    vec2 p = v_coords * size - box.xy - half_size;
+    vec2 q = abs(p) - half_size + radius;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+}
+
+void main() {
+    float wide = max(soft, 1.0);
+    float a = 1.0 - smoothstep(-wide * 0.5, wide * 0.5, out_of(shape));
+    // None of it under the window itself, which may be seen through.
+    a *= clamp(out_of(hole) + 0.5, 0.0, 1.0);
+    gl_FragColor = vec4(colour, 1.0) * a * alpha;
+}
+"#;
+
+pub fn shadow_program(renderer: &mut GlesRenderer) -> Result<GlesPixelProgram, GlesError> {
+    renderer.compile_custom_pixel_shader(SHADOW, &[
+        UniformName::new("shape", UniformType::_4f), UniformName::new("hole", UniformType::_4f),
+        UniformName::new("radius", UniformType::_1f),
+        UniformName::new("soft", UniformType::_1f), UniformName::new("colour", UniformType::_3f),
+    ])
+}
+
+pub struct Shadow {
+    id: Id,
+    area: Rectangle<i32, Physical>,
+    /// The shape within the area.
+    shape: (f32, f32, f32, f32),
+    /// The window, within the area: there is none of it there.
+    hole: (f32, f32, f32, f32),
+    radius: f32,
+    soft: f32,
+    colour: Colour,
+    program: GlesPixelProgram,
+}
+
+impl Shadow {
+    /// Of a window that takes up `of`, `far` down and right of it.
+    pub fn new(id: &Id, of: Rectangle<i32, Physical>, radius: f64, far: f64, soft: f64, colour: Colour, program: &GlesPixelProgram) -> Self {
+        let (far, out) = (far.round() as i32, (soft / 2.0).ceil() as i32);
+        let area = Rectangle::new(
+            (of.loc.x + far - out, of.loc.y + far - out).into(),
+            (of.size.w + 2 * out, of.size.h + 2 * out).into(),
+        );
+        let shape = (out as f32, out as f32, of.size.w as f32, of.size.h as f32);
+        let hole = ((out - far) as f32, (out - far) as f32, shape.2, shape.3);
+        Self { id: id.clone(), area, shape, hole, radius: radius as f32, soft: soft as f32, colour, program: program.clone() }
+    }
+}
+
+impl Element for Shadow {
+    fn id(&self) -> &Id {
+        &self.id
+    }
+
+    fn current_commit(&self) -> CommitCounter {
+        let mut hash = self.colour as usize;
+        for v in [self.radius, self.soft, self.shape.2, self.shape.3, self.area.size.w as f32] {
+            hash = hash.wrapping_mul(31).wrapping_add((v * 64.0) as usize);
+        }
+        CommitCounter::from(hash)
+    }
+
+    fn src(&self) -> Rectangle<f64, Buffer> {
+        Rectangle::from_size((self.area.size.w as f64, self.area.size.h as f64).into())
+    }
+
+    fn geometry(&self, _: Scale<f64>) -> Rectangle<i32, Physical> {
+        self.area
+    }
+
+    fn kind(&self) -> Kind {
+        Kind::Unspecified
+    }
+}
+
+impl RenderElement<GlesRenderer> for Shadow {
+    fn draw(
+        &self,
+        frame: &mut GlesFrame<'_, '_>,
+        _: Rectangle<f64, Buffer>,
+        dst: Rectangle<i32, Physical>,
+        damage: &[Rectangle<i32, Physical>],
+        _: &[Rectangle<i32, Physical>],
+    ) -> Result<(), GlesError> {
+        let c = self.colour;
+        let rgb = [c >> 16 & 255, c >> 8 & 255, c & 255].map(|v| v as f32 / 255.0);
+        let uniforms = [
+            Uniform::new("shape", self.shape),
+            Uniform::new("hole", self.hole),
+            Uniform::new("radius", self.radius),
+            Uniform::new("soft", self.soft),
+            Uniform::new("colour", (rgb[0], rgb[1], rgb[2])),
+        ];
+        let size: Size<i32, Buffer> = (dst.size.w, dst.size.h).into();
+        let src = Rectangle::from_size(size.to_f64());
+        frame.render_pixel_shader_to(&self.program, src, dst, size, Some(damage), 1.0, &uniforms)
+    }
+}

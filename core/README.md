@@ -8,6 +8,8 @@ AMD card, with one monitor). The GNOME extension does not use it.
 core/run.sh                    a terminal on the canvas
 core/run.sh nautilus           or any other app
 core/test.sh                   the tests (needs GNOME Shell, gjs and GTK 4)
+core/session/import-gnome.sh   once: what was chosen in the GNOME extension for
+                               corners, window sizes, the dock and app folders
 
 make vm                        Lemnis alone on a virtual computer, in a window;
                                again, the new Lemnis in the same window
@@ -20,7 +22,11 @@ The window key is Alt in a window and Super on the screen itself
 
 | | |
 |---|---|
-| Drag the empty canvas, or two fingers on it | move the view |
+| Drag on the empty canvas | a box round windows: tidy them, in a row or column, half as wide or high, undo |
+| Shift or middle drag on the empty canvas, or two fingers on it | move the view |
+| A window moved to the left, right or top edge | it takes that half, or the whole |
+| The wheel while a window is being moved | wider and narrower; with Alt, taller and lower |
+| The pointer in a corner of the screen | what was chosen for it: at first the top left one shows all windows |
 | Wheel on the empty canvas, Alt + wheel anywhere | zoom |
 | Alt + drag, Alt + right drag | move, resize a window |
 | Alt + click | go to the window, at 100% |
@@ -33,6 +39,7 @@ The window key is Alt in a window and Super on the screen itself
 | Alt + Esc | the computer: lock, sleep, log out, restart, shut down (not in a window) |
 | Super + L | lock the screen (not in a window) |
 | the keys for the sound | louder, quieter, silent, and the microphone off and on |
+| the keys for what is playing | play and pause, next, previous, stop, told to the player |
 | Print | a picture of the screen; with Alt, of the window in use; with Shift, of what you draw around or the window you click |
 | Alt alone, or Alt + A | the shelf of all apps: type to search, Enter opens, Esc goes back |
 | Ctrl + Alt + F1 to F12 | another terminal or session (on the screen itself) |
@@ -49,14 +56,26 @@ opens the settings there), the computer (lock, sleep, log out, restart, shut
 down) and, when notifications were missed, a bell: a press shows them, the right
 button forgets them.
 
+With `dock-perf = yes` (Settings, Canvas) two small measures show how busy
+the processor is and how full the memory. Apps in folders (the `app-folders`
+line of the settings, `name: app, app | name: app`) are behind a box of their
+own among all apps.
+
+Apps that stay on without a window show their signs there too: a press opens
+them, the right button has their list.
+
 ## Its own apps
 One small program, `lemnis-own`, drawn like the rest of Lemnis and in its theme:
 
 - **Settings**: the theme and the clock, the size of everything, the mouse, the
-  keyboard, the sound, the network, which app opens what, and the keys.
+  keyboard, the sound, the network, which app opens what, the keys, and how
+  windows go along with the mouse on the canvas and at the screen's corners.
 - **Files**: folders and the trash, disks that are plugged in. Typing searches
   the folder, the right button has the rest. Files are copied, cut and dragged
   to and from other apps; nothing is ever written over.
+- **Notes**: a list, and each note in a window of its own. They are the files
+  the GNOME extension keeps, in `~/.local/share/gnome-canvas/notes`, so both
+  see the same notes. Bold and headings are kept but not yet shown.
 - **Pictures**: a press on one in Files, the arrows for the others, the wheel to
   come nearer.
 

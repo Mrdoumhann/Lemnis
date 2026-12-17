@@ -1,8 +1,10 @@
 //! The looks to choose from: a few colours, and how frames are made of them.
+//! Lemnis's own are in themes.txt, written as the user's are.
 
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 
-use crate::{bright, mix, Colour};
+pub use crate::props::{Kind, Num, Part, Prop, Tone, What, AUTO, PARTS, PROPS};
+use crate::{bright, mix, props::{NUMS, NUM_DEFAULTS, TONES}, Colour};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Style {
@@ -38,6 +40,8 @@ pub enum Ground {
     Board,
     /// Lines leaning from the bottom left.
     Slants,
+    /// Signs falling down the canvas, of the pattern's colour.
+    Rain,
 }
 
 /// From the canvas colour to its second one.
@@ -121,64 +125,20 @@ pub struct Theme {
     /// On the accent.
     pub on: Colour,
     pub light: bool,
+    /// The theme of Lemnis's it began as a copy of; empty: itself.
+    pub base: &'static str,
+    numbers: [i32; NUMS],
+    tones: [Colour; TONES],
 }
-
-/// Around what is chosen, in themes with `Mark::Handles`.
-pub const CHOSEN: Colour = 0x189fe0;
-
-struct Ink {
-    light: bool,
-    ground: Colour,
-    dot: Colour,
-    surface: Colour,
-    line: Colour,
-    text: Colour,
-    dim: Colour,
-    ink: Colour,
-}
-
-const NIGHT: Ink = Ink {
-    light: false, ground: 0x14121c, dot: 0x3d3753, surface: 0x1f1b2b,
-    line: 0x544c70, text: 0xece7f7, dim: 0xa097ba, ink: 0x100e17,
-};
-const MOSS: Ink = Ink {
-    light: false, ground: 0x10160f, dot: 0x33422f, surface: 0x1a2318,
-    line: 0x4b5f45, text: 0xe6f0e0, dim: 0x97ab8f, ink: 0x0b100a,
-};
-const MIDNIGHT: Ink = Ink {
-    light: false, ground: 0x0c0c13, dot: 0x34344e, surface: 0x16161f,
-    line: 0x4a4a66, text: 0xf4f3f8, dim: 0x9a98ad, ink: 0x08080c,
-};
-const SHEET: Ink = Ink {
-    light: true, ground: 0xfbfafc, dot: 0xcfcad8, surface: 0xffffff,
-    line: 0x1b1a24, text: 0x16151d, dim: 0x686477, ink: 0x101017,
-};
-const SHELL: Ink = Ink {
-    light: true, ground: 0xc8c4bb, dot: 0xa39e93, surface: 0xe9e5dc,
-    line: 0x4a4742, text: 0x1f1e1b, dim: 0x645f56, ink: 0x1b1a18,
-};
-const VIOLET: Ink = Ink {
-    light: true, ground: 0xcdc9d8, dot: 0xa8a1bb, surface: 0xebe8f1,
-    line: 0x5d5579, text: 0x262138, dim: 0x6a6384, ink: 0x262138,
-};
-const PAPER: Ink = Ink {
-    light: true, ground: 0xd9d3c4, dot: 0xada591, surface: 0xf3efe4,
-    line: 0x8d8571, text: 0x2b2720, dim: 0x6f6857, ink: 0x2b2720,
-};
-const OFFICE: Ink = Ink {
-    light: true, ground: 0x2f6468, dot: 0x4c8286, surface: 0xc6c3bd,
-    line: 0x55524d, text: 0x191816, dim: 0x57544e, ink: 0x191816,
-};
 
 impl Theme {
-    const fn new(name: &'static str, style: Style, ink: Ink, accent: Colour) -> Self {
-        // A pale accent is lost on a light ground.
-        let accent = if ink.light && bright(accent) > 120.0 { mix(accent, 0x2b1f40, 0.45) } else { accent };
+    /// As a theme is before anything is said of it.
+    fn plain() -> Self {
         Self {
-            name,
-            style,
-            mark: Mark::Lines,
-            pattern: Ground::Dots,
+            name: "",
+            style: Style::Cartridge,
+            mark: Mark::Handles,
+            pattern: Ground::Lines,
             spacing: 1,
             weight: 0,
             blend: Blend::None,
@@ -189,21 +149,24 @@ impl Theme {
             menu_font: PIXEL,
             text_font: PIXEL,
             font_size: 100,
-            centred: true,
-            corner: 2,
+            centred: false,
+            corner: 0,
             shadow: false,
             edges: Edges::Pixel,
-            ground: ink.ground,
-            ground2: ink.dot,
-            dot: ink.dot,
-            surface: ink.surface,
-            line: ink.line,
-            text: ink.text,
-            dim: ink.dim,
-            ink: ink.ink,
-            accent,
-            on: if bright(accent) > 135.0 { 0x17141f } else { 0xffffff },
-            light: ink.light,
+            ground: 0xfbfafc,
+            ground2: 0xcfcad8,
+            dot: 0xcfcad8,
+            surface: 0xffffff,
+            line: 0x1b1a24,
+            text: 0x16151d,
+            dim: 0x686477,
+            ink: 0x101017,
+            accent: 0xd8232e,
+            on: 0xffffff,
+            light: true,
+            base: "",
+            numbers: NUM_DEFAULTS,
+            tones: [AUTO; TONES],
         }
     }
 
@@ -219,6 +182,130 @@ impl Theme {
         &THEMES[(at + 1) % THEMES.len()]
     }
 
+    /// Of Lemnis's, the one it is, or began as; what a knob set back is as.
+    pub fn origin(&self) -> &'static Self {
+        let guessed = || {
+            // "My Night 2" began as Night.
+            let name = self.name.strip_prefix("My ").unwrap_or(self.name);
+            let name = name.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end();
+            Self::named(name).or_else(|| Self::named(self.name.strip_prefix("My ").unwrap_or(self.name)))
+        };
+        Self::named(self.base).or_else(guessed).unwrap_or(&THEMES[0])
+    }
+
+    pub fn n(&self, num: Num) -> i32 {
+        self.numbers[num as usize]
+    }
+
+    pub fn set_n(&mut self, num: Num, value: i32) {
+        self.numbers[num as usize] = value;
+    }
+
+    /// Set by hand, not following from others.
+    pub fn is_set(&self, tone: Tone) -> bool {
+        self.tones[tone as usize] != AUTO
+    }
+
+    pub fn set_tone(&mut self, tone: Tone, colour: Colour) {
+        self.tones[tone as usize] = if colour == AUTO { AUTO } else { colour & 0xff_ffff };
+        self.follow();
+    }
+
+    /// What is read on is dark.
+    pub fn dark(&self) -> bool {
+        !self.light || self.style == Style::Classic
+    }
+
+    /// A colour as set, or as it follows from the others.
+    pub fn tone(&self, tone: Tone) -> Colour {
+        let set = self.tones[tone as usize];
+        if set != AUTO {
+            return set;
+        }
+        use {Style as S, Tone as T};
+        let (band, dark) = (self.band(), self.dark());
+        let quiet = mix(self.line, self.surface, if self.light { 0.3 } else { 0.15 });
+        let filled = self.mark == Mark::Filled;
+        let by = |on_dark: Colour, on_light: Colour| if dark { on_dark } else { on_light };
+        match tone {
+            T::On => if bright(self.accent) > 135.0 { 0x17141f } else { 0xffffff },
+            T::BarFace => match self.style {
+                S::Line if filled => self.accent,
+                S::Line => self.surface,
+                S::Classic | S::Console => self.accent,
+                S::Cartridge => 0x101017,
+            },
+            T::BarFaceIdle => match self.style {
+                S::Line => self.surface,
+                S::Classic => mix(self.line, self.surface, 0.4),
+                S::Console => quiet,
+                S::Cartridge => 0x101017,
+            },
+            T::BarText => match self.style {
+                S::Line if filled => self.on,
+                S::Line => self.text,
+                S::Classic | S::Console => self.on,
+                S::Cartridge => 0xffffff,
+            },
+            T::BarTextIdle => match self.style {
+                S::Line => self.dim,
+                S::Classic => 0xf0ede6,
+                S::Console => if self.light { 0xffffff } else { self.text },
+                S::Cartridge => 0xffffff,
+            },
+            T::Tab => self.accent,
+            T::TabIdle => 0x5a5866,
+            T::Frame => match self.style {
+                S::Console => self.ink,
+                S::Classic => self.line,
+                _ => self.accent,
+            },
+            T::FrameIdle => match self.style {
+                S::Console => self.ink,
+                _ => self.line,
+            },
+            T::Close => 0xd8475c,
+            T::ButtonHover => match self.style {
+                S::Line if !filled => self.line,
+                S::Cartridge => 0x4a4858,
+                _ => self.ink,
+            },
+            T::Chosen => 0x189fe0,
+            T::Shadow => mix(self.ground, 0x000000, if self.light { 0.45 } else { 0.75 }),
+            T::Band => 0x7d0b3f,
+            T::DockBack => if band { 0x101017 } else { self.surface },
+            T::DockText => if band { 0xffffff } else { self.text },
+            T::DockDim => if band { 0xa9a6b8 } else { self.dim },
+            T::DockAccent => if band { mix(self.accent, 0xffffff, 0.25) } else { self.accent },
+            T::DockLine => if band { 0x4a4858 } else { self.line },
+            T::DockStripe => 0x1f1f2b,
+            T::DockHover => if band { 0x2c2b3a } else { mix(self.surface, self.line, 0.35) },
+            T::CardHead => 0x101017,
+            T::CardBack | T::ShelfBack => by(0x16161f, 0xfbfafc),
+            T::CardText => by(0xf2f0f7, 0x17141f),
+            T::CardDim => by(0xa9a6b8, 0x5d5870),
+            T::CardBorder => by(0x4a4858, 0x101017),
+            T::FootText => 0xffffff,
+            T::Urgent => 0xf5a83a,
+            T::Selected => mix(self.tone(T::CardBack), self.tone(T::CardText), 0.1),
+            T::ShelfGrid => by(0x24243a, 0xe2dee9),
+            T::Search => 0x1c7a3c,
+            T::SearchHint => 0xb9e0c5,
+            T::BoxText => 0xf5f2fb,
+            T::Arrow => by(0xc0568c, 0xf3a3cc),
+            T::SideBack => mix(self.surface, self.text, 0.05),
+            T::Button => mix(self.surface, self.text, 0.07),
+            T::ButtonEdge => if self.style == S::Console { self.ink } else { mix(self.surface, self.text, 0.4) },
+            T::Folder => 0xffd25e,
+            T::Note0 => 0xd8475c,
+            T::Note1 => 0xf5822a,
+            T::Note2 => 0xe0b422,
+            T::Note3 => 0x3fae6a,
+            T::Note4 => 0x3f8fd8,
+            T::Note5 => 0x8a5cd0,
+        }
+    }
+
     /// Whether edges are smooth, not in Lemnis's pixels.
     pub fn smooth(&self) -> bool {
         self.edges != Edges::Pixel
@@ -228,36 +315,31 @@ impl Theme {
     /// ones and those in steps.
     pub fn radius(&self, size: i32) -> f64 {
         match self.edges {
-            Edges::Round => (size as f64 / 2.0).min(5.0),
+            Edges::Round => (size as f64 / 2.0).min(self.n(Num::Radius) as f64),
             _ => 0.0,
         }
     }
 
     /// The line around the window in use.
     pub fn focus(&self) -> Colour {
-        if self.mark == Mark::Handles { CHOSEN } else { self.accent }
+        if self.mark == Mark::Handles { self.tone(Tone::Chosen) } else { self.accent }
     }
 
     /// Whether what floats on the screen is a band along all of its edge.
     pub fn band(&self) -> bool {
-        self.style == Style::Cartridge
+        match self.n(Num::DockKind) {
+            1 => true,
+            2 => false,
+            _ => self.style == Style::Cartridge,
+        }
     }
 
     /// The line around a window.
     pub fn edge(&self, in_use: bool) -> Colour {
-        match self.style {
-            Style::Console => self.ink,
-            Style::Classic => self.line,
-            _ if in_use => self.accent,
-            _ => self.line,
-        }
+        self.tone(if in_use { Tone::Frame } else { Tone::FrameIdle })
     }
-}
 
-/// The colours one can change, as they are called in a theme's text.
-pub const COLOURS: [&str; 9] = ["accent", "ground", "ground2", "dot", "surface", "line", "text", "dim", "ink"];
-
-impl Theme {
+    /// The nine colours, by name.
     pub fn colour(&self, name: &str) -> Colour {
         match name {
             "accent" => self.accent,
@@ -286,78 +368,124 @@ impl Theme {
             "dim" => self.dim = colour,
             _ => self.ink = colour,
         }
-        self.on = if bright(self.accent) > 135.0 { 0x17141f } else { 0xffffff };
+        self.follow();
+    }
+
+    /// What is kept beside the colours, after one of them changed.
+    fn follow(&mut self) {
         self.light = bright(self.surface) > 128.0;
+        self.on = self.tone(Tone::On);
     }
 
     pub fn is_own(&self) -> bool {
         !THEMES.iter().any(|t| t.name == self.name)
     }
 
+    /// A knob's value: the place in its choices, the number, or the colour.
+    pub fn get(&self, prop: &Prop) -> i64 {
+        match prop.what {
+            What::Style => self.style as i64,
+            What::Mark => self.mark as i64,
+            What::Canvas => self.pattern as i64,
+            What::Blend => self.blend as i64,
+            What::Fit => self.fit as i64,
+            What::Over => self.over as i64,
+            What::Centred => self.centred as i64,
+            What::Shadow => self.shadow as i64,
+            What::Edges => self.edges as i64,
+            What::Corner => self.corner as i64,
+            What::Spacing => self.spacing as i64,
+            What::Weight => self.weight as i64,
+            What::FontSize => self.font_size as i64,
+            What::Num(n) => self.n(n) as i64,
+            What::Tone(t) => self.tone(t) as i64,
+            What::Base(name) => self.colour(name) as i64,
+        }
+    }
+
+    /// Set a knob; what is out of its bounds is brought within. AUTO as a
+    /// tone's colour: to follow from the others again.
+    pub fn set(&mut self, prop: &Prop, value: i64) {
+        use {Blend as B, Fit as F, Ground as G, Mark as M, Style as S};
+        let value = match prop.kind {
+            Kind::Choice(all) => value.clamp(0, all.len() as i64 - 1),
+            Kind::Number(from, to, ..) => value.clamp(from as i64, to as i64),
+            Kind::Steps(all) => all.iter().map(|(v, _)| *v as i64).min_by_key(|v| (v - value).abs()).unwrap_or(0),
+            Kind::Colour => value,
+        };
+        let i = value.max(0) as usize;
+        let number = value as i32;
+        match prop.what {
+            What::Style => self.style = [S::Line, S::Classic, S::Console, S::Cartridge][i.min(3)],
+            What::Mark => self.mark = [M::Lines, M::Filled, M::Handles, M::Nothing][i.min(3)],
+            What::Canvas => self.pattern = [G::Plain, G::Dots, G::Crosses, G::Lines, G::Board, G::Slants, G::Rain][i.min(6)],
+            What::Blend => self.blend = [B::None, B::Down, B::Across, B::Corner][i.min(3)],
+            What::Fit => self.fit = [F::Fill, F::Whole, F::Middle][i.min(2)],
+            What::Over => self.over = i == 1,
+            What::Centred => self.centred = i == 1,
+            What::Shadow => self.shadow = i == 1,
+            What::Edges => self.edges = [Edges::Pixel, Edges::Sharp, Edges::Round][i.min(2)],
+            What::Corner => self.corner = number,
+            What::Spacing => self.spacing = number,
+            What::Weight => self.weight = number,
+            What::FontSize => self.font_size = number,
+            What::Num(n) => self.set_n(n, number),
+            What::Tone(t) => self.set_tone(t, value as Colour),
+            What::Base(name) => self.set_colour(name, value as Colour),
+        }
+        self.follow();
+    }
+
+    /// As another has it.
+    pub fn take(&mut self, prop: &Prop, from: &Self) {
+        match prop.what {
+            // Not the colour it shows, but whether it follows.
+            What::Tone(t) => self.set_tone(t, from.tones[t as usize]),
+            _ => self.set(prop, from.get(prop)),
+        }
+    }
+
+    /// Whether a knob is as in another.
+    pub fn same(&self, prop: &Prop, other: &Self) -> bool {
+        match prop.what {
+            What::Tone(t) => self.tones[t as usize] == other.tones[t as usize],
+            _ => self.get(prop) == other.get(prop),
+        }
+    }
+
     /// As it is kept in the file of the user's own.
     pub fn to_text(&self) -> String {
         let mut text = format!("[{}]\n", self.name);
-        for (key, choices) in CHOICES {
-            text += &format!("{key} = {}\n", choices[self.choice(key)]);
+        if !self.base.is_empty() {
+            text += &format!("base = {}\n", self.base);
+        }
+        for prop in PROPS {
+            let value = match prop.kind {
+                Kind::Choice(all) => all[self.get(prop) as usize].0.to_string(),
+                Kind::Colour => match prop.what {
+                    What::Tone(t) if !self.is_set(t) => continue,
+                    _ => format!("#{:06x}", self.get(prop)),
+                },
+                Kind::Number(..) | Kind::Steps(..) => self.get(prop).to_string(),
+            };
+            text += &format!("{} = {value}\n", prop.key);
         }
         let font = |f: &str| if f == PIXEL { "pixel".to_string() } else { f.to_string() };
         text += &format!(
-            "corner = {}\nspacing = {}\nweight = {}\nfont-size = {}\ntitle-font = {}\nmenu-font = {}\ntext-font = {}\npicture = {}\n",
-            self.corner, self.spacing, self.weight, self.font_size,
+            "title-font = {}\nmenu-font = {}\ntext-font = {}\npicture = {}\n",
             font(self.title_font), font(self.menu_font), font(self.text_font), self.picture,
         );
-        for name in COLOURS {
-            text += &format!("{name} = #{:06x}\n", self.colour(name));
-        }
         text
     }
 
-    /// Which of its CHOICES it is.
-    pub fn choice(&self, key: &str) -> usize {
-        match key {
-            "style" => self.style as usize,
-            "mark" => self.mark as usize,
-            "canvas" => self.pattern as usize,
-            "blend" => self.blend as usize,
-            "fit" => self.fit as usize,
-            "over" => self.over as usize,
-            "centred" => self.centred as usize,
-            "edges" => self.edges as usize,
-            _ => self.shadow as usize,
-        }
-    }
-
-    pub fn choose(&mut self, key: &str, i: usize) {
-        use {Blend as B, Fit as F, Ground as G, Mark as M, Style as S};
-        match key {
-            "style" => self.style = [S::Line, S::Classic, S::Console, S::Cartridge][i.min(3)],
-            "mark" => self.mark = [M::Lines, M::Filled, M::Handles, M::Nothing][i.min(3)],
-            "canvas" => self.pattern = [G::Plain, G::Dots, G::Crosses, G::Lines, G::Board, G::Slants][i.min(5)],
-            "blend" => self.blend = [B::None, B::Down, B::Across, B::Corner][i.min(3)],
-            "fit" => self.fit = [F::Fill, F::Whole, F::Middle][i.min(2)],
-            "over" => self.over = i == 1,
-            "centred" => self.centred = i == 1,
-            "edges" => self.edges = [Edges::Pixel, Edges::Sharp, Edges::Round][i.min(2)],
-            _ => self.shadow = i == 1,
-        }
-    }
-
-    /// One of the user's own, from its part of the file. What it does not say
-    /// is as in the first theme.
+    /// One of the user's own, or of Lemnis's, from its part of a file. What it
+    /// does not say is as usual.
     pub fn from_text(name: &str, text: &str) -> Self {
-        // Written before there were smooth edges, it was in pixels.
-        let mut theme = Self {
-            name: "", edges: Edges::Pixel, title_font: PIXEL, menu_font: PIXEL, text_font: PIXEL,
-            ..THEMES[0].clone()
-        };
+        let mut theme = Self::plain();
         for (key, value) in text.lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.trim(), v.trim())) {
-            let number = |low: i32, high: i32| value.parse::<i32>().ok().map(|n| n.clamp(low, high));
             let font = || if value == "pixel" || value.is_empty() { PIXEL } else { keep(value) };
             match key {
-                "corner" => theme.corner = number(0, 2).unwrap_or(0),
-                "spacing" => theme.spacing = number(1, 4).unwrap_or(1),
-                "weight" => theme.weight = number(0, 3).unwrap_or(0),
-                "font-size" => theme.font_size = number(70, 150).unwrap_or(100),
+                "base" => theme.base = keep(value),
                 "title-font" => theme.title_font = font(),
                 "menu-font" => theme.menu_font = font(),
                 "text-font" => theme.text_font = font(),
@@ -366,20 +494,20 @@ impl Theme {
                 "pixel-titles" if value == "no" => {
                     (theme.title_font, theme.menu_font, theme.text_font) = (ORDINARY, ORDINARY, ORDINARY);
                 }
-                key if COLOURS.contains(&key) => {
-                    if let Ok(colour) = u32::from_str_radix(value.trim_start_matches('#'), 16) {
-                        theme.set_colour(key, colour);
-                    }
-                }
                 key => {
-                    let found = CHOICES.iter().find(|(k, _)| *k == key);
-                    if let Some(i) = found.and_then(|(_, c)| c.iter().position(|v| *v == value)) {
-                        theme.choose(key, i);
+                    let Some(prop) = PROPS.iter().find(|p| p.key == key) else { continue };
+                    let value = match prop.kind {
+                        Kind::Choice(all) => all.iter().position(|(v, _)| *v == value).map(|i| i as i64),
+                        Kind::Colour => u32::from_str_radix(value.trim_start_matches('#'), 16).ok().map(i64::from),
+                        Kind::Number(..) | Kind::Steps(..) => value.parse().ok(),
+                    };
+                    if let Some(value) = value {
+                        theme.set(prop, value);
                     }
                 }
             }
         }
-        theme.set_colour("accent", theme.accent);
+        theme.follow();
         theme.name = keep(name);
         theme
     }
@@ -409,28 +537,18 @@ pub fn keep(name: &str) -> &'static str {
     name
 }
 
-/// What is chosen among a few, as written in a theme's text, in order.
-pub const CHOICES: [(&str, &[&str]); 9] = [
-    ("style", &["line", "classic", "console", "cartridge"]),
-    ("mark", &["lines", "filled", "handles", "nothing"]),
-    ("canvas", &["plain", "dots", "crosses", "lines", "board", "slants"]),
-    ("blend", &["none", "down", "across", "corner"]),
-    ("fit", &["fill", "whole", "middle"]),
-    ("over", &["no", "yes"]),
-    ("centred", &["no", "yes"]),
-    ("shadow", &["no", "yes"]),
-    ("edges", &["pixel", "sharp", "round"]),
-];
+/// The blocks of a file of themes: each name and its lines.
+fn blocks(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    let parts = text.split("\n[").map(|p| p.trim_start_matches('['));
+    parts.filter_map(|p| p.split_once(']')).map(|(name, rest)| (name.trim(), rest)).filter(|(name, _)| !name.is_empty() && !name.starts_with('#'))
+}
 
 /// The user's own, from the text of their file: "[Name]" and its lines.
 pub fn own(text: &str) -> Vec<&'static Theme> {
     let mut all: Vec<&'static Theme> = Vec::new();
-    let mut parts = text.split("\n[").map(|p| p.trim_start_matches('['));
-    while let Some(part) = parts.next() {
-        let Some((name, rest)) = part.split_once(']') else { continue };
-        let name = name.trim();
+    for (name, rest) in blocks(text) {
         let taken = THEMES.iter().chain(all.iter().copied()).any(|t| t.name.eq_ignore_ascii_case(name));
-        if !name.is_empty() && !taken {
+        if !taken {
             all.push(Theme::from_text(name, rest).kept());
         }
     }
@@ -438,34 +556,9 @@ pub fn own(text: &str) -> Vec<&'static Theme> {
 }
 
 /// The first is the one Lemnis starts with.
-pub static THEMES: [Theme; 8] = [
-    Theme {
-        mark: Mark::Handles, pattern: Ground::Lines, centred: false, corner: 0, edges: Edges::Round,
-        title_font: ORDINARY, menu_font: ORDINARY, text_font: ORDINARY,
-        ..Theme::new("16-bit", Style::Cartridge, SHEET, 0xd8232e)
-    },
-    Theme {
-        mark: Mark::Handles, pattern: Ground::Lines, centred: false, corner: 0, edges: Edges::Round,
-        title_font: ORDINARY, menu_font: ORDINARY, text_font: ORDINARY,
-        ..Theme::new("16-bit night", Style::Cartridge, MIDNIGHT, 0xd8232e)
-    },
-    Theme {
-        pattern: Ground::Plain, centred: false, corner: 1, shadow: true,
-        ..Theme::new("8-bit", Style::Console, SHELL, 0xd8232e)
-    },
-    Theme { mark: Mark::Filled, ..Theme::new("Super", Style::Line, VIOLET, 0x5b4aa6) },
-    Theme {
-        mark: Mark::Filled, pattern: Ground::Crosses, centred: false, shadow: true,
-        ..Theme::new("Handheld", Style::Console, MOSS, 0x6fdcae)
-    },
-    Theme::new("Night", Style::Line, NIGHT, 0xbaa8e6),
-    Theme { pattern: Ground::Lines, ..Theme::new("Paper", Style::Line, PAPER, 0xf0667a) },
-    Theme {
-        mark: Mark::Filled, pattern: Ground::Plain, centred: false, corner: 0,
-        title_font: ORDINARY, menu_font: ORDINARY, text_font: ORDINARY,
-        ..Theme::new("Nineties", Style::Classic, OFFICE, 0x4a3d8f)
-    },
-];
+pub static THEMES: LazyLock<Vec<Theme>> = LazyLock::new(|| {
+    blocks(include_str!("../themes.txt")).map(|(name, rest)| Theme::from_text(name, rest)).collect()
+});
 
 #[cfg(test)]
 mod tests {
@@ -497,6 +590,9 @@ mod tests {
         mine.set_colour("surface", 0x101010);
         mine.style = Style::Console;
         mine.corner = 1;
+        mine.set_n(Num::BarHeight, 24);
+        mine.set_tone(Tone::Band, 0x334455);
+        mine.base = "Paper";
         mine.pattern = Ground::Slants;
         mine.blend = Blend::Corner;
         mine.fit = Fit::Middle;
@@ -518,8 +614,39 @@ mod tests {
     }
 
     #[test]
+    fn every_knob_is_written_and_read_again() {
+        for prop in PROPS {
+            let mut theme = Theme { name: "Mine", ..THEMES[0].clone() };
+            let other = match prop.kind {
+                Kind::Choice(all) => (theme.get(prop) + 1) % all.len() as i64,
+                Kind::Number(from, to, ..) => if theme.get(prop) == from as i64 { to as i64 } else { from as i64 },
+                Kind::Steps(all) => all.iter().map(|(v, _)| *v as i64).find(|v| *v != theme.get(prop)).unwrap(),
+                Kind::Colour => 0x123456,
+            };
+            theme.set(prop, other);
+            assert_eq!(theme.get(prop), other, "{}", prop.key);
+            let again = Theme::from_text("Mine", &theme.to_text());
+            assert_eq!(again, theme, "{}", prop.key);
+            theme.take(prop, &THEMES[0]);
+            assert!(theme.same(prop, &THEMES[0]), "{}", prop.key);
+        }
+        let mut keys: Vec<&str> = PROPS.iter().map(|p| p.key).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), PROPS.len(), "a key twice");
+    }
+
+    #[test]
+    fn a_copy_knows_what_it_began_as() {
+        assert_eq!(Theme::from_text("My 16-bit night", "").origin().name, "16-bit night");
+        assert_eq!(Theme::from_text("My Night 2", "").origin().name, "Night");
+        assert_eq!(Theme::from_text("Mine", "base = Paper").origin().name, "Paper");
+        assert_eq!(THEMES[2].origin().name, "8-bit");
+    }
+
+    #[test]
     fn titles_are_read() {
-        for t in &THEMES {
+        for t in THEMES.iter() {
             assert!((bright(t.on) - bright(t.accent)).abs() > 80.0, "{}", t.name);
             assert!((bright(t.text) - bright(t.surface)).abs() > 100.0, "{}", t.name);
         }

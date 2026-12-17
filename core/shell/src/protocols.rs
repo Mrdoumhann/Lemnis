@@ -92,6 +92,7 @@ impl CompositorHandler for Lemnis {
                 if root == *surface {
                     if let Some(toplevel) = window.toplevel() {
                         if !toplevel.is_initial_configure_sent() {
+                            self.size_to_open(toplevel);
                             toplevel.send_configure();
                         }
                         let mode = toplevel.current_state().decoration_mode;
@@ -152,6 +153,34 @@ impl OutputHandler for Lemnis {}
 
 // ---- windows ------------------------------------------------------------
 
+impl Lemnis {
+    /// Before its first answer: how large a window is to be. Not a dialog, nor
+    /// one that has one size only.
+    fn size_to_open(&self, toplevel: &ToplevelSurface) {
+        if toplevel.parent().is_some() {
+            return;
+        }
+        let (app, fixed) = with_states(toplevel.wl_surface(), |states| {
+            let data = states.data_map.get::<smithay::wayland::shell::xdg::XdgToplevelSurfaceData>().and_then(|d| d.lock().ok());
+            let app = data.and_then(|d| d.app_id.clone()).unwrap_or_default();
+            let mut kept = states.cached_state.get::<smithay::wayland::shell::xdg::SurfaceCachedState>();
+            let now = kept.current();
+            (app, now.min_size.w > 0 && now.min_size == now.max_size)
+        });
+        if fixed {
+            return;
+        }
+        let barred = toplevel.with_pending_state(|s| s.decoration_mode == Some(Mode::ServerSide));
+        let bar = if barred { crate::bar::height(self.theme) } else { 0 };
+        let (width, height) = self.opening_size(&app, bar);
+        if width.is_none() && height.is_none() {
+            return;
+        }
+        // Nothing for a side is the app's own.
+        toplevel.with_pending_state(|s| s.size = Some((width.unwrap_or(0), height.unwrap_or(0)).into()));
+    }
+}
+
 impl XdgShellHandler for Lemnis {
     fn xdg_shell_state(&mut self) -> &mut XdgShellState {
         &mut self.protocols.xdg_shell
@@ -170,6 +199,8 @@ impl XdgShellHandler for Lemnis {
             anchor: None,
             entered: false,
             barred: false,
+            theme: self.theme,
+            snapped: None,
             fullscreen: false,
             bar: None,
             lines: std::array::from_fn(|_| smithay::backend::renderer::element::Id::new()),

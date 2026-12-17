@@ -1,7 +1,7 @@
 //! A picture with words on it. Those the pixel font cannot write, and all of
 //! them in themes without it, are left for an ordinary font, on top.
 
-use crate::{font, theme::{ORDINARY, PIXEL}, Colour, Image, Theme};
+use crate::{font, theme::{Num, ORDINARY, PIXEL}, Colour, Image, Theme};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sheet {
@@ -36,6 +36,7 @@ impl Sheet {
         // In Lemnis's pixels, it is made larger after, each pixel a clean box.
         let mut image = Image::dense(width, height, if theme.smooth() { crate::density() } else { 1.0 });
         image.smooth = theme.smooth();
+        image.slope = theme.n(Num::TabSlant) as f64 / 100.0;
         Self { image, words: Vec::new(), font: theme.menu_font, size: theme.font_size }
     }
 

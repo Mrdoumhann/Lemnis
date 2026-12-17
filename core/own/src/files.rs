@@ -14,7 +14,7 @@ use std::{
 };
 
 use lemnis_apps::App;
-use lemnis_pixels::{font, symbol, Image};
+use lemnis_pixels::{font, symbol, theme::Tone, Image};
 
 use crate::{
     field::{self, Field},
@@ -625,6 +625,10 @@ impl Files {
         files.as_left();
         files.tabs.push(files.blank_tab());
         files.read();
+        // As the trash is asked for elsewhere.
+        if words.first().is_some_and(|w| w.to_str().is_some_and(|w| w.starts_with("trash:"))) {
+            files.show(Where::Trash);
+        }
         files.beside(|| Found::Apps(lemnis_apps::all(&lemnis_apps::Places::from_env())));
         files
     }
@@ -2351,7 +2355,7 @@ impl Files {
         if !self.side_shown {
             return;
         }
-        let side = page.shade(0.05);
+        let side = page.theme.tone(Tone::SideBack);
         page.fill(Area::new(0, 0, SIDE, page.height), side);
         let line = page.shade(0.2);
         page.fill(Area::new(SIDE, 0, 1, page.height), line);
@@ -2561,7 +2565,7 @@ impl Files {
             let entry = &self.all[self.shown[index]];
             let area = Area::new(x, list.y + row as i32 * ROW, width - 5, ROW);
             page.row(area, self.chosen.contains(&entry.path), (ENTRY, index));
-            sign(&mut page.sheet.image, entry, x + 6, area.y + 3);
+            sign(&mut page.sheet.image, page.theme.tone(Tone::Folder), entry, x + 6, area.y + 3);
             match &mut self.writing {
                 Some((Writing::Rename(path), field)) if *path == entry.path => {
                     field.draw(page, Area::new(x + 18, area.y, wide + 4, ROW), true, "", (FIELD, 1));
@@ -2663,11 +2667,11 @@ impl Files {
                 None if page.sheet.image.smooth => {
                     let times = size as f64 / 14.0;
                     let (sx, sy) = (icon.x as f64 + (size as f64 - 14.0 * times) / 2.0, icon.y as f64 + (size as f64 - 14.0 * times));
-                    sign_smooth(&mut page.sheet.image, entry, sx + times, sy + times, times);
+                    sign_smooth(&mut page.sheet.image, page.theme.tone(Tone::Folder), entry, sx + times, sy + times, times);
                 }
                 None => {
                     let mut small = Image::new(14, 14);
-                    sign(&mut small, entry, 1, 1);
+                    sign(&mut small, page.theme.tone(Tone::Folder), entry, 1, 1);
                     let times = (size / 14).max(1);
                     let (sx, sy) = (icon.x + (size - 14 * times) / 2, icon.y + (size - 14 * times));
                     for py in 0..14 {
@@ -3020,17 +3024,17 @@ fn sized(bytes: u64) -> String {
 }
 
 /// The small picture before a name, of 11 by 12.
-fn sign(image: &mut Image, entry: &Entry, x: i32, y: i32) {
+fn sign(image: &mut Image, folder: u32, entry: &Entry, x: i32, y: i32) {
     if image.smooth {
-        return sign_smooth(image, entry, x as f64, y as f64, 1.0);
+        return sign_smooth(image, folder, entry, x as f64, y as f64, 1.0);
     }
     const INK: u32 = 0x17141f;
     if entry.folder {
         image.fill(x, y + 1, 5, 2, INK);
         image.fill(x, y + 2, 12, 9, INK);
-        image.fill(x + 1, y + 2, 3, 1, 0xffd25e);
-        image.fill(x + 1, y + 3, 10, 7, 0xf5a83a);
-        image.fill(x + 1, y + 5, 10, 5, 0xffd25e);
+        image.fill(x + 1, y + 2, 3, 1, folder);
+        image.fill(x + 1, y + 3, 10, 7, behind(folder));
+        image.fill(x + 1, y + 5, 10, 5, folder);
     } else {
         let colour = kind_colour(entry);
         image.fill(x + 1, y, 7, 12, INK);
@@ -3047,15 +3051,15 @@ fn sign(image: &mut Image, entry: &Entry, x: i32, y: i32) {
 }
 
 /// The same, smooth, `k` times as large: twelve of ours wide.
-fn sign_smooth(image: &mut Image, entry: &Entry, x: f64, y: f64, k: f64) {
+fn sign_smooth(image: &mut Image, folder: u32, entry: &Entry, x: f64, y: f64, k: f64) {
     let at = |v: f64| v * k;
     let rb = |image: &mut Image, dx: f64, dy: f64, w: f64, h: f64, r: f64, c: u32| {
         image.round_box(x + at(dx), y + at(dy), at(w), at(h), at(r), c);
     };
     if entry.folder {
-        rb(image, 0.5, 1.0, 5.0, 3.0, 1.0, 0xe39a2e);
-        rb(image, 0.5, 2.0, 11.5, 9.0, 1.2, 0xf5a83a);
-        rb(image, 0.5, 4.5, 11.5, 6.5, 1.2, 0xffd25e);
+        rb(image, 0.5, 1.0, 5.0, 3.0, 1.0, lemnis_pixels::mix(behind(folder), 0x000000, 0.08));
+        rb(image, 0.5, 2.0, 11.5, 9.0, 1.2, behind(folder));
+        rb(image, 0.5, 4.5, 11.5, 6.5, 1.2, folder);
     } else {
         rb(image, 1.5, 0.5, 9.0, 11.0, 1.2, 0xc9c4d6);
         rb(image, 2.0, 1.0, 8.0, 10.0, 0.9, 0xfbfafd);
@@ -3071,6 +3075,12 @@ fn sign_smooth(image: &mut Image, entry: &Entry, x: f64, y: f64, k: f64) {
 }
 
 /// Of the files of a kind, by their ends.
+/// What is behind the front of a folder: a deeper one of its colour; of the
+/// usual yellow, an orange.
+fn behind(folder: u32) -> u32 {
+    if folder == 0xffd25e { 0xf5a83a } else { lemnis_pixels::mix(folder, 0x000000, 0.16) }
+}
+
 fn kind_colour(entry: &Entry) -> u32 {
     {
         let end = entry.path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
@@ -3408,7 +3418,7 @@ impl window::App for Files {
         let (w, h) = (picture.width, picture.height);
         picture.fill(0, 0, w, h, 0x17141f);
         picture.fill(1, 1, w - 2, h - 2, 0xf5f2fb);
-        sign(&mut picture, first, 4, 3);
+        sign(&mut picture, 0xffd25e, first, 4, 3);
         font::write(&mut picture, &name, 19, 6, 0x17141f);
         self.dragged = self.chosen_paths();
         self.wants.push(Want::Drag(given(&self.dragged, "copy"), picture));

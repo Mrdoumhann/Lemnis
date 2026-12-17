@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use lemnis_pixels::{font, mix, sheet, symbol::{self, Symbol}, theme::{Mark, Style}, Colour, Image, Sheet, Theme};
+use lemnis_pixels::{font, mix, sheet, symbol::{self, Symbol}, theme::{Mark, Style, Tone}, Colour, Image, Sheet, Theme};
 use lemnis_words::Words;
 
 use crate::pictures::Picture;
@@ -119,10 +119,10 @@ impl Page {
         let Area { x, y, width: w, height: h } = area;
         let inside = match (on, over) {
             (true, _) => theme.accent,
-            (_, true) => self.shade(0.16),
-            _ => self.shade(0.07),
+            (_, true) => mix(theme.tone(Tone::Button), theme.text, 0.09),
+            _ => theme.tone(Tone::Button),
         };
-        let edge = if theme.style == Style::Console { theme.ink } else { self.shade(0.4) };
+        let edge = theme.tone(Tone::ButtonEdge);
         let image = &mut self.sheet.image;
         image.fill(x, y, w, h, edge);
         image.fill(x + 1, y + 1, w - 2, h - 2, inside);

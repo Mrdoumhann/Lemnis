@@ -8,9 +8,9 @@ use std::{
 };
 
 use lemnis_pixels::{
-    font,
-    theme::{self, ORDINARY, PIXEL},
-    Colour, Theme,
+    ask, bar, dock, font, icon, list, lock, mix, notice, shelf, symbol,
+    theme::{self, Edges, Ground, Kind, Part, Prop, Style, What, ORDINARY, PARTS, PIXEL, PROPS},
+    Colour, Sheet, Theme,
 };
 use lemnis_settings as chosen;
 
@@ -21,6 +21,7 @@ use crate::{
 
 // What can be pressed: after those of the rest of the settings.
 pub const FIRST: u16 = 40;
+/// One of a row's choices: the knob times sixteen, and which.
 const ROW: u16 = 40;
 const SWATCH: u16 = 41;
 const HUE: u16 = 42;
@@ -32,58 +33,142 @@ const HEX: u16 = 47;
 const PART: u16 = 48;
 const FONT: u16 = 49;
 const PICKED: u16 = 50;
-const SIZE: u16 = 51;
+const SLIDE: u16 = 51;
 const SEARCH: u16 = 52;
 const BACK: u16 = 53;
 const PICTURE: u16 = 54;
 const NO_PICTURE: u16 = 55;
-const NUMBER: u16 = 56;
+/// A knob back to how Lemnis's theme has it; from FONTS, a font.
+const RESET: u16 = 56;
+const UNDO: u16 = 57;
+const REDO: u16 = 58;
+const COPY: u16 = 59;
+const START: u16 = 60;
+const PREVIEW: u16 = 61;
+const SAMPLE: u16 = 62;
 
-const PARTS: [&str; 4] = ["Frame", "Text", "Canvas", "Colours"];
-
-/// Rows of choices, by the key of theme::CHOICES, on a part.
-const FRAME: [(&str, &str, &[&str]); 5] = [
-    ("Frame", "style", &["Line", "Classic", "Console", "Cartridge"]),
-    ("Edges", "edges", &["Pixel", "Sharp", "Round"]),
-    ("In use", "mark", &["Lines", "Filled", "Corners", "Nothing"]),
-    ("Title", "centred", &["Left", "Centre"]),
-    ("Shadow", "shadow", &["None", "Hard"]),
-];
-const CANVAS: [(&str, &str, &[&str]); 2] = [
-    ("Pattern", "canvas", &["Plain", "Dots", "Crosses", "Lines", "Board", "Slants"]),
-    ("Blend", "blend", &["None", "Down", "Across", "Corner"]),
-];
-const PICTURE_ROWS: [(&str, &str, &[&str]); 2] = [
-    ("Fits", "fit", &["Fill", "Whole", "Middle"]),
-    ("Pattern on it", "over", &["No", "Yes"]),
-];
-/// Rows of numbers: their name, what each is called, and the values.
-const NUMBERS: [(&str, &[&str], &[i32]); 3] = [
-    ("Corners", &["Square", "One step", "Two steps"], &[0, 1, 2]),
-    ("Spacing", &["Near", "Far", "Farther"], &[1, 2, 4]),
-    ("Marks", &["Usual", "Thin", "Middle", "Thick"], &[0, 1, 2, 3]),
-];
-const COLOURS: [(&str, &str); 9] = [
-    ("accent", "Accent"), ("ground", "Canvas"), ("ground2", "Canvas 2"), ("dot", "Pattern"),
-    ("surface", "Window"), ("line", "Lines"), ("text", "Text"), ("dim", "Dim"), ("ink", "Ink"),
-];
+const FONTS: usize = 1000;
 const ROLES: [&str; 3] = ["Window titles", "Menus and dock", "In apps"];
 const LIST_ROW: i32 = 18;
 const PICTURES: [&str; 8] = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "jxl"];
+/// Of the rows' names.
+const LABEL: i32 = 92;
+const TOP: i32 = 62;
+/// Of the swatches beside each other.
+const BESIDE: usize = 5;
+const SWATCH_HIGH: i32 = 34;
+/// What can be looked at that cannot be called up to be changed by.
+const SAMPLES: [&str; 6] = ["Window bars", "Dock", "Menu and level", "Notice", "Lock and password", "All apps"];
+/// Of what is written on what, and how far apart they must be to be read.
+const PAIRS: [(Part, &str, &str, f64); 14] = [
+    (Part::Colours, "text", "surface", 4.5),
+    (Part::Colours, "dim", "surface", 4.5),
+    (Part::Colours, "on-accent", "accent", 4.5),
+    (Part::Colours, "accent", "surface", 3.0),
+    (Part::Window, "bar-text", "bar-face", 4.5),
+    (Part::Window, "bar-text-idle", "bar-face-idle", 3.0),
+    (Part::Window, "on-accent", "tab", 3.0),
+    (Part::Dock, "dock-text", "dock-back", 4.5),
+    (Part::Dock, "dock-dim", "dock-back", 4.5),
+    (Part::Dock, "dock-accent", "dock-back", 3.0),
+    (Part::Cards, "card-text", "card-back", 4.5),
+    (Part::Cards, "card-dim", "card-back", 4.5),
+    (Part::Cards, "foot-text", "band", 4.5),
+    (Part::Cards, "box-text", "card-head", 4.5),
+];
 
-/// A long list shown in place of the part's rows.
+/// How far apart two colours are to be read, from 1 to 21.
+fn contrast(a: Colour, b: Colour) -> f64 {
+    let light = |c: Colour| {
+        let part = |shift: u32| {
+            let v = (c >> shift & 255) as f64 / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * part(16) + 0.7152 * part(8) + 0.0722 * part(0)
+    };
+    let (a, b) = (light(a), light(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// A long list, or a sample, shown in place of the part's rows.
 enum Picking {
     /// For one of ROLES; all the computer's fonts.
     Font(usize, Vec<String>),
     /// Pictures and folders in a folder.
     Picture(PathBuf, Vec<(String, bool)>),
+    /// A theme to take everything from.
+    Start(Vec<&'static Theme>),
+    Preview(usize),
+}
+
+/// One line of a part.
+#[derive(Debug, Clone, PartialEq)]
+enum Item {
+    Knob(usize),
+    Font(usize),
+    Picture,
+    /// Colours beside each other.
+    Swatches(Vec<usize>),
+}
+
+/// Whether a knob changes anything in a theme as it is.
+fn applies(prop: &Prop, theme: &Theme) -> bool {
+    match prop.key {
+        "radius" => theme.edges == Edges::Round,
+        "corner" => !theme.smooth(),
+        "fit" | "over" => !theme.picture.is_empty(),
+        "spacing" | "weight" => theme.pattern != Ground::Plain,
+        "tab-stripes" => theme.style == Style::Cartridge,
+        "shadow-offset" | "shadow-soft" | "shadow-colour" => theme.shadow,
+        "dock-name" | "dock-stripe" => theme.band(),
+        "dock-margin" => !theme.band(),
+        // The pixel font comes in one size.
+        "title-size" => theme.title_font != PIXEL,
+        "font-size" => [theme.title_font, theme.menu_font, theme.text_font].iter().any(|f| *f != PIXEL),
+        _ => true,
+    }
+}
+
+/// The rows of a part; of a theme, those that change something in it.
+fn items(part: Part, theme: Option<&Theme>) -> Vec<Item> {
+    let mut all = Vec::new();
+    if part == Part::Text {
+        all.extend((0..ROLES.len()).map(Item::Font));
+    }
+    let of = |colour: bool| PROPS.iter().enumerate()
+        .filter(move |(_, p)| p.part == part && (p.kind == Kind::Colour) == colour && theme.is_none_or(|t| applies(p, t)))
+        .map(|(i, _)| i);
+    all.extend(of(false).map(Item::Knob));
+    if part == Part::Canvas {
+        // Above what is only asked of a picture, so that it stays where it is.
+        let at = all.iter().position(|i| matches!(i, Item::Knob(n) if PROPS[*n].key == "fit")).unwrap_or(all.len());
+        all.insert(at, Item::Picture);
+    }
+    let colours: Vec<usize> = of(true).collect();
+    all.extend(colours.chunks(BESIDE).map(|c| Item::Swatches(c.to_vec())));
+    all
+}
+
+fn colour_of(theme: &Theme, key: &str) -> Colour {
+    PROPS.iter().find(|p| p.key == key).map_or(0, |p| theme.get(p) as Colour)
+}
+
+/// Whether a row's buttons go on to a second line.
+fn wraps(kind: Kind, width: i32) -> bool {
+    let long = |names: &mut dyn Iterator<Item = &str>| names.map(|n| font::width(n) + 17).sum::<i32>();
+    let all = match kind {
+        Kind::Choice(all) => long(&mut all.iter().map(|(_, n)| *n)),
+        Kind::Steps(all) => long(&mut all.iter().map(|(_, n)| *n)),
+        _ => 0,
+    };
+    all > width - LABEL - 14
 }
 
 #[derive(Default)]
 pub struct Editor {
     part: usize,
-    /// Of COLOURS.
-    colour: usize,
+    /// Of PROPS, the colour the sliders change.
+    colour: Option<usize>,
     /// Changed, but not written yet: the sliders are quicker than the disk.
     pending: Option<Theme>,
     written: Option<Instant>,
@@ -92,6 +177,11 @@ pub struct Editor {
     picking: Option<Picking>,
     searched: String,
     first: usize,
+    /// The theme as it was before each change, and after each taken back.
+    undo: Vec<Theme>,
+    redo: Vec<Theme>,
+    /// The pointer is not let go: what it changes is one step.
+    dragged: bool,
     pub trouble: String,
 }
 
@@ -130,24 +220,16 @@ fn from_hsl(hue: f64, vivid: f64, light: f64) -> Colour {
     v(r) << 16 | v(g) << 8 | v(b)
 }
 
-fn number(theme: &Theme, row: usize) -> i32 {
-    match row {
-        0 => theme.corner,
-        1 => theme.spacing,
-        _ => theme.weight,
-    }
-}
-
-fn set_number(theme: &mut Theme, row: usize, value: i32) {
-    match row {
-        0 => theme.corner = value,
-        1 => theme.spacing = value,
-        _ => theme.weight = value,
-    }
-}
-
 fn font_of(theme: &Theme, role: usize) -> &'static str {
     [theme.title_font, theme.menu_font, theme.text_font][role.min(2)]
+}
+
+fn set_font(theme: &mut Theme, role: usize, font: &'static str) {
+    match role {
+        0 => theme.title_font = font,
+        1 => theme.menu_font = font,
+        _ => theme.text_font = font,
+    }
 }
 
 fn font_name(font: &str) -> &str {
@@ -179,26 +261,80 @@ impl Editor {
         self.pending.as_ref().filter(|p| p.name == now.name || !now.is_own()).unwrap_or(now)
     }
 
+    fn part(&self) -> Part {
+        PARTS[self.part].0
+    }
+
+    /// The colour the sliders are for: the one chosen, if the part has it,
+    /// else the part's first.
+    fn colour(&self) -> Option<usize> {
+        let part = self.part();
+        let of = |i: &usize| PROPS[*i].part == part && PROPS[*i].kind == Kind::Colour;
+        // Elsewhere the rows have the room until a colour is pressed.
+        self.colour.filter(of).or_else(|| (0..PROPS.len()).find(of).filter(|_| part == Part::Colours))
+    }
+
+    /// A name no theme has, after this one.
+    fn free(name: &str) -> String {
+        let taken = chosen::themes();
+        let name = name.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end();
+        let name = if name.starts_with("My ") { name.to_string() } else { format!("My {name}") };
+        (1..).map(|n| if n == 1 { name.clone() } else { format!("{name} {n}") })
+            .find(|n| !taken.iter().any(|t| t.name.eq_ignore_ascii_case(n)))
+            .expect("there is always another number")
+    }
+
+    /// The theme in use, or a copy of it if it is Lemnis's; and the copy's name.
+    fn to_change(&self, now: &Theme) -> (Theme, Option<String>) {
+        let base = self.theme(now);
+        if base.is_own() {
+            return (base.clone(), None);
+        }
+        let name = Self::free(base.name);
+        let mut theme = base.clone();
+        theme.name = theme::keep(&name);
+        theme.base = base.name;
+        (theme, Some(name))
+    }
+
     /// Change the theme in use. Returns the setting to choose, for a copy.
     fn change(&mut self, now: &Theme, change: impl FnOnce(&mut Theme)) -> Option<String> {
-        let base = self.theme(now).clone();
-        let mut theme = base.clone();
-        let mut copied = None;
-        if !base.is_own() {
-            let taken = chosen::themes();
-            let free = (1..).map(|n| if n == 1 { format!("My {}", base.name) } else { format!("My {} {n}", base.name) })
-                .find(|n| !taken.iter().any(|t| t.name.eq_ignore_ascii_case(n)))
-                .expect("there is always another number");
-            theme = Theme::from_text(&free, &base.to_text());
-            copied = Some(free);
-        }
+        let (mut theme, copied) = self.to_change(now);
+        let before = theme.clone();
         change(&mut theme);
+        if copied.is_none() && theme == before {
+            return None;
+        }
+        if !self.dragged {
+            if self.undo.last().is_some_and(|t| t.name != theme.name) {
+                self.undo.clear();
+            }
+            self.undo.push(before);
+            if self.undo.len() > 100 {
+                self.undo.remove(0);
+            }
+            self.redo.clear();
+            self.dragged = true;
+        }
         self.pending = Some(theme);
         // A copy is written at once, so that it can be chosen.
         if copied.is_some() || self.written.is_none_or(|t| t.elapsed() > Duration::from_millis(100)) {
             self.write();
         }
         copied
+    }
+
+    /// Take back a change, or make one again that was taken back.
+    fn step(&mut self, now: &Theme, back: bool) {
+        let theme = self.theme(now).clone();
+        let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
+        if from.last().is_none_or(|t| t.name != theme.name) {
+            return;
+        }
+        let Some(other) = from.pop() else { return };
+        to.push(theme);
+        self.pending = Some(other);
+        self.write();
     }
 
     /// In place of the one of the same name, or as a new one.
@@ -212,6 +348,7 @@ impl Editor {
 
     /// The sliders are let go: what they say is written.
     pub fn released(&mut self) {
+        self.dragged = false;
         if self.pending.is_some() {
             self.write();
         }
@@ -225,30 +362,10 @@ impl Editor {
         }
     }
 
-    fn rows(&self, page: &mut Page, theme: &Theme, rows: &[(&str, &str, &[&str])], x: i32, y: i32) -> i32 {
-        for (row, (name, key, values)) in rows.iter().enumerate() {
-            let y = y + row as i32 * 20;
-            page.dim(name, x, y + 5, 66);
-            let mut at = x + 70;
-            let index = theme::CHOICES.iter().position(|(k, _)| k == key).unwrap_or(0);
-            for (i, value) in values.iter().enumerate() {
-                at += page.button(value, at, y, theme.choice(key) == i, (ROW, index * 8 + i)) + 3;
-            }
-        }
-        y + rows.len() as i32 * 20
-    }
-
-    fn numbers(&self, page: &mut Page, theme: &Theme, rows: &[usize], x: i32, y: i32) -> i32 {
-        for (n, row) in rows.iter().enumerate() {
-            let (name, names, values) = NUMBERS[*row];
-            let y = y + n as i32 * 20;
-            page.dim(name, x, y + 5, 66);
-            let mut at = x + 70;
-            for (i, (label, value)) in names.iter().zip(values).enumerate() {
-                at += page.button(label, at, y, number(theme, *row) == *value, (NUMBER, row * 8 + i)) + 3;
-            }
-        }
-        y + rows.len() as i32 * 20
+    /// Where the rows end: below them the colour's sliders, and the buttons.
+    fn bottom(&self, height: i32) -> i32 {
+        let picker = if self.colour().is_some() { 86 } else { 0 };
+        height - 26 - picker
     }
 
     pub fn draw(&self, page: &mut Page, now: &Theme, x: i32, width: i32) {
@@ -260,98 +377,263 @@ impl Editor {
         } else {
             page.dim(&format!("{} is Lemnis's: a change makes a copy of it", theme.name), x, 15, width);
         }
-        let parts: Vec<(&str, bool)> = PARTS.iter().enumerate().map(|(i, p)| (*p, i == self.part)).collect();
-        page.choice(&parts, x, 34, PART);
+        let mut at = x;
+        for (i, (_, name)) in PARTS.iter().enumerate() {
+            let wide = font::width(name) + 10;
+            page.wide_button(name, Area::new(at, 34, wide, 16), i == self.part, (PART, i));
+            at += wide + 2;
+        }
         let line = page.shade(0.18);
         page.fill(Area::new(x, 55, width, 1), line);
-        let top = 62;
-        if let Some(picking) = &self.picking {
-            self.draw_list(page, picking, &theme, x, top, width);
-        } else {
-            match self.part {
-                0 => {
-                    let y = self.rows(page, &theme, &FRAME, x, top);
-                    // Steps in at the corners are only for edges in pixels.
-                    if !theme.smooth() {
-                        self.numbers(page, &theme, &[0], x, y);
-                    }
-                }
-                1 => self.draw_text(page, &theme, x, top, width),
-                2 => self.draw_canvas(page, &theme, x, top, width),
-                _ => self.draw_colours(page, &theme, x, top, width),
+        match &self.picking {
+            Some(Picking::Preview(which)) => self.draw_sample(page, *which, &theme, x, width),
+            Some(picking) => self.draw_list(page, picking, &theme, x, TOP, width),
+            None => {
+                self.draw_part(page, &theme, x, width);
+                self.draw_picker(page, &theme, x, width);
             }
+        }
+        if !matches!(self.picking, Some(Picking::Font(..) | Picking::Picture(..))) {
+            let mut at = x;
+            let y = page.height - 21;
+            let can = |all: &[Theme]| all.last().is_some_and(|t| t.name == theme.name);
+            for (name, what, on) in [("Undo", UNDO, can(&self.undo)), ("Redo", REDO, can(&self.redo))] {
+                let wide = font::width(name) + 14;
+                page.wide_button("", Area::new(at, y, wide, 16), false, (what, 0));
+                let ink = if on { page.theme.text } else { page.shade(0.35) };
+                page.sheet.write(name, at + 4, y + 4, wide - 8, true, ink);
+                at += wide + 3;
+            }
+            at += page.button("Save copy", at, y, false, (COPY, 0)) + 3;
+            at += page.button("Start from", at, y, matches!(self.picking, Some(Picking::Start(_))), (START, 0)) + 3;
+            page.button("Preview", at, y, matches!(self.picking, Some(Picking::Preview(_))), (PREVIEW, 0));
         }
         if !self.trouble.is_empty() {
-            page.sheet.write(&self.trouble, x, page.height - 14, width, false, page.theme.accent);
+            page.sheet.write(&self.trouble, x, 2, width, false, page.theme.accent);
         }
     }
 
-    fn draw_text(&self, page: &mut Page, theme: &Theme, x: i32, y: i32, width: i32) {
-        for role in 0..ROLES.len() {
-            let y = y + role as i32 * 24;
-            page.dim(ROLES[role], x, y + 5, 96);
-            let font = font_of(theme, role);
-            let area = Area::new(x + 100, y, width - 100, 18);
-            page.wide_button("", area, false, (FONT, role));
-            page.in_font(font, font_name(font), area.x + 6, area.y + 5, area.width - 12, page.theme.text);
-        }
-        let y = y + 3 * 24 + 6;
-        page.dim("Size", x, y + 6, 96);
-        let size = (theme.font_size - 70) as f64 / 80.0;
-        page.slider(Area::new(x + 100, y, width - 150, 18), size, (SIZE, 0));
-        page.dim(&format!("{}%", theme.font_size), x + width - 40, y + 6, 40);
-        page.dim("The size is that of ordinary fonts; Pixel is", x, y + 30, width);
-        page.dim("always as large as Lemnis's pixels.", x, y + 43, width);
-    }
-
-    fn draw_canvas(&self, page: &mut Page, theme: &Theme, x: i32, y: i32, width: i32) {
-        let y = self.rows(page, theme, &CANVAS[..1], x, y);
-        let y = self.numbers(page, theme, &[1, 2], x, y);
-        let y = self.rows(page, theme, &CANVAS[1..], x, y);
-        page.dim("Its colours are on Colours: Canvas, Canvas 2, Pattern.", x, y + 4, width);
-        let y = y + 22;
-        page.dim("Picture", x, y + 5, 66);
-        let name = Path::new(theme.picture).file_name().map(|n| n.to_string_lossy().into_owned());
-        let shown = name.as_deref().unwrap_or("None");
-        let room = width - 70 - 60;
-        page.wide_button("", Area::new(x + 70, y, room, 16), false, (PICTURE, 0));
-        page.written(shown, x + 76, y + 4, room - 12, page.theme.text);
-        page.wide_button("None", Area::new(x + width - 56, y, 56, 16), false, (NO_PICTURE, 0));
-        if !theme.picture.is_empty() {
-            self.rows(page, theme, &PICTURE_ROWS, x, y + 20);
+    /// How high a row is.
+    fn high(item: &Item, width: i32) -> i32 {
+        match item {
+            Item::Swatches(_) => SWATCH_HIGH,
+            Item::Knob(i) if wraps(PROPS[*i].kind, width) => 40,
+            _ => 20,
         }
     }
 
-    fn draw_colours(&self, page: &mut Page, theme: &Theme, x: i32, y: i32, width: i32) {
-        let wide = (width - 4 * 4) / 5;
-        for (i, (key, name)) in COLOURS.iter().enumerate() {
-            let area = Area::new(x + (i as i32 % 5) * (wide + 4), y + (i as i32 / 5) * 34, wide, 14);
-            let edge = if i == self.colour { page.theme.focus() } else { page.shade(0.5) };
-            page.fill(Area::new(area.x - 1, area.y - 1, area.width + 2, area.height + 2), edge);
-            if i == self.colour {
-                page.fill(Area::new(area.x - 2, area.y - 2, area.width + 4, area.height + 4), edge);
+    fn draw_part(&self, page: &mut Page, theme: &Theme, x: i32, width: i32) {
+        let all = items(self.part(), Some(theme));
+        let end = self.bottom(page.height);
+        let origin = theme.origin();
+        let first = self.first.min(all.len().saturating_sub(1));
+        let mut y = TOP;
+        let mut shown = 0;
+        for item in &all[first..] {
+            let high = Self::high(item, width);
+            if y + high > end {
+                break;
             }
-            page.fill(area, theme.colour(key));
-            let ink = if i == self.colour { page.theme.text } else { page.theme.dim };
-            let room = wide + 4;
-            let beside = (room - font::width(&font::fit(name, room))).max(0) / 2;
-            page.sheet.write(name, area.x - 2 + beside, area.y + 19, room, false, ink);
-            page.spot(Area::new(area.x, area.y, area.width, 30), (SWATCH, i));
+            shown += 1;
+            let room = width - 8;
+            match item {
+                Item::Knob(i) => self.draw_knob(page, theme, *i, x, y, room),
+                Item::Font(role) => {
+                    page.dim(ROLES[*role], x, y + 5, LABEL);
+                    let font = font_of(theme, *role);
+                    let area = Area::new(x + LABEL, y, room - LABEL - 18, 18);
+                    page.wide_button("", area, false, (FONT, *role));
+                    page.in_font(font, font_name(font), area.x + 6, area.y + 5, area.width - 12, page.theme.text);
+                    if font != font_of(origin, *role) {
+                        page.symbol_button(symbol::CLOSE, x + room - 15, y + 1, (RESET, FONTS + role));
+                    }
+                }
+                Item::Picture => {
+                    page.dim("Picture", x, y + 5, LABEL);
+                    let name = Path::new(theme.picture).file_name().map(|n| n.to_string_lossy().into_owned());
+                    let shown = name.as_deref().unwrap_or("None");
+                    let wide = room - LABEL - 52;
+                    page.wide_button("", Area::new(x + LABEL, y, wide, 16), false, (PICTURE, 0));
+                    page.written(shown, x + LABEL + 6, y + 4, wide - 12, page.theme.text);
+                    page.wide_button("None", Area::new(x + room - 48, y, 48, 16), false, (NO_PICTURE, 0));
+                }
+                Item::Swatches(colours) => {
+                    let wide = (room - 4 * (BESIDE as i32 - 1)) / BESIDE as i32;
+                    for (n, i) in colours.iter().enumerate() {
+                        self.draw_swatch(page, theme, *i, x + n as i32 * (wide + 4), y + 1, wide);
+                    }
+                }
+            }
+            y += high;
         }
-        let y = y + 74;
-        let colour = theme.colour(COLOURS[self.colour].0);
+        page.bar(Area::new(x + width - 3, TOP, 3, end - TOP), first, shown, all.len());
+    }
+
+    fn draw_knob(&self, page: &mut Page, theme: &Theme, i: usize, x: i32, y: i32, room: i32) {
+        let prop = &PROPS[i];
+        let value = theme.get(prop);
+        page.dim(prop.label, x, y + 5, LABEL);
+        let end = x + room - 18;
+        match prop.kind {
+            Kind::Choice(_) | Kind::Steps(_) => {
+                let all: Vec<(&str, i64)> = match prop.kind {
+                    Kind::Choice(all) => all.iter().enumerate().map(|(n, (_, name))| (*name, n as i64)).collect(),
+                    Kind::Steps(all) => all.iter().map(|(v, name)| (*name, *v as i64)).collect(),
+                    _ => Vec::new(),
+                };
+                let (mut at, mut y) = (x + LABEL, y);
+                for (n, (name, is)) in all.iter().enumerate() {
+                    if at + font::width(name) + 14 > end {
+                        (at, y) = (x + LABEL, y + 20);
+                    }
+                    at += page.button(name, at, y, value == *is, (ROW, i * 16 + n)) + 3;
+                }
+            }
+            Kind::Number(from, to, _, unit) => {
+                let area = Area::new(x + LABEL, y, end - x - LABEL - 40, 18);
+                page.slider(area, (value - from as i64) as f64 / (to - from).max(1) as f64, (SLIDE, i));
+                page.dim(&format!("{value}{unit}"), area.x + area.width + 6, y + 5, 34);
+            }
+            Kind::Colour => {}
+        }
+        if !theme.same(prop, theme.origin()) {
+            page.symbol_button(symbol::CLOSE, x + room - 15, y + 1, (RESET, i));
+        }
+    }
+
+    fn draw_swatch(&self, page: &mut Page, theme: &Theme, i: usize, x: i32, y: i32, wide: i32) {
+        let prop = &PROPS[i];
+        let chosen = self.colour() == Some(i);
+        let area = Area::new(x + 2, y + 2, wide - 4, 14);
+        let edge = if chosen { page.theme.focus() } else { page.shade(0.5) };
+        let out = if chosen { 2 } else { 1 };
+        page.fill(Area::new(area.x - out, area.y - out, area.width + 2 * out, area.height + 2 * out), edge);
+        page.fill(area, theme.get(prop) as Colour);
+        // One that was set by hand is written in the plain ink.
+        let set = !theme.same(prop, theme.origin());
+        let ink = if chosen || set { page.theme.text } else { page.theme.dim };
+        let beside = (wide - font::width(&font::fit(prop.label, wide))).max(0) / 2;
+        page.sheet.write(prop.label, x + beside, y + 21, wide, false, ink);
+        page.spot(Area::new(area.x, area.y, area.width, 30), (SWATCH, i));
+    }
+
+    fn draw_picker(&self, page: &mut Page, theme: &Theme, x: i32, width: i32) {
+        let y = self.bottom(page.height);
+        let Some(i) = self.colour() else { return };
+        let prop = &PROPS[i];
+        let colour = theme.get(prop) as Colour;
+        let line = page.shade(0.18);
+        page.fill(Area::new(x, y + 2, width, 1), line);
         let (hue, vivid, light) = hsl(colour);
-        for (i, (name, value, what)) in [("Hue", hue, HUE), ("Colour", vivid, VIVID), ("Light", light, LIGHT)].into_iter().enumerate() {
-            let y = y + i as i32 * 20;
+        for (n, (name, value, what)) in [("Hue", hue, HUE), ("Colour", vivid, VIVID), ("Light", light, LIGHT)].into_iter().enumerate() {
+            let y = y + 7 + n as i32 * 19;
             page.dim(name, x, y + 6, 44);
-            page.slider(Area::new(x + 46, y, width - 112, 18), value, (what, 0));
+            page.slider(Area::new(x + 46, y, width - 118, 18), value, (what, 0));
         }
         let hex = self.hex.clone().unwrap_or_else(|| format!("#{colour:06x}"));
-        page.field(&hex, "", Area::new(x + width - 58, y + 1, 58, 17), self.hex.is_some(), (HEX, 0));
+        page.field(&hex, "", Area::new(x + width - 62, y + 8, 62, 17), self.hex.is_some(), (HEX, 0));
+        if !theme.same(prop, theme.origin()) {
+            page.wide_button("Reset", Area::new(x + width - 62, y + 28, 62, 16), false, (RESET, i));
+        } else if matches!(prop.what, What::Tone(_)) {
+            page.dim("follows", x + width - 58, y + 32, 58);
+        }
+        page.dim(prop.label, x + width - 62, y + 49, 62);
+        // What is hard to read with it, or how well it is read.
+        let part = self.part();
+        let pair = PAIRS.iter()
+            .filter(|(p, ..)| *p == part)
+            .map(|(_, a, b, least)| (*a, *b, contrast(colour_of(theme, a), colour_of(theme, b)), *least))
+            .filter(|(a, b, ratio, least)| ratio < least || *a == prop.key || *b == prop.key)
+            .min_by(|a, b| (a.2 / a.3).total_cmp(&(b.2 / b.3)));
+        if let Some((a, b, ratio, least)) = pair {
+            let name = |key| PROPS.iter().find(|p| p.key == key).map_or(key, |p| p.label);
+            let low = ratio < least;
+            let words = format!("{} on {}: {ratio:.1} : 1{}", name(a), name(b), if low { " - hard to read" } else { "" });
+            let ink = if low { page.theme.accent } else { page.theme.dim };
+            page.sheet.write(&words, x, y + 68, width, false, ink);
+        }
+    }
+
+    /// A surface drawn as the theme being made has it.
+    fn draw_sample(&self, page: &mut Page, which: usize, theme: &Theme, x: i32, width: i32) {
+        page.wide_button("Back", Area::new(x, TOP, 46, 18), false, (BACK, 0));
+        page.wide_button("<", Area::new(x + 52, TOP, 22, 18), false, (SAMPLE, 0));
+        page.wide_button(">", Area::new(x + width - 22, TOP, 22, 18), false, (SAMPLE, 1));
+        page.sheet.write(SAMPLES[which], x + 80, TOP + 6, width - 108, true, page.theme.text);
+        let (top, high) = (TOP + 26, page.height - TOP - 26 - 26);
+        let (dark, light) = (theme.ground, mix(theme.ground, theme.ground2, 0.5));
+        page.fill(Area::new(x, top, width, high), dark);
+        page.fill(Area::new(x, top + high / 2, width, high - high / 2), light);
+        let theme = theme.clone().kept();
+        let icon = icon::draw(icon::Kind::Any);
+        // Each sheet in the middle across, one below the other.
+        let mut y = top + 8;
+        let mut place = |page: &mut Page, sheet: Sheet| {
+            let (w, h) = (sheet.image.width, sheet.image.height);
+            if y + h > top + high || w > width {
+                return;
+            }
+            let at = x + (width - w) / 2;
+            page.sheet.image.put(&sheet.image, at, y);
+            page.sheet.words.extend(sheet.words.into_iter().map(|mut word| {
+                (word.x, word.y) = (word.x + at, word.y + y);
+                word
+            }));
+            y += h + 8;
+        };
+        match which {
+            0 => {
+                for (title, used) in [("The window in use", true), ("Another window", false)] {
+                    let (image, _) = bar::draw(theme, &bar::Look {
+                        width: width - 40, title, ordinary: None, in_use: used, filled: false, hover: None,
+                    });
+                    let mut sheet = Sheet::new(theme, image.width, image.height);
+                    sheet.image = image;
+                    place(page, sheet);
+                }
+            }
+            1 => {
+                let tiles = vec![dock::Tile { icon: &icon, open: true, in_use: true }; 3];
+                let signs = [dock::Sign { symbol: symbol::SOUND, bright: false, count: 2, icon: None, bars: None }];
+                let at = dock::Place::new(theme, (width, high), 3, 1);
+                place(page, dock::draw(theme, &at, &dock::Look {
+                    tiles: &tiles, signs: &signs, hover: Some(dock::Spot::App(0)), name: "The window in use",
+                    time: "14:32", date: "16 Dec",
+                }));
+            }
+            2 => {
+                let rows: Vec<list::Row> = ["Sleep", "Restart", "Shut down"].iter()
+                    .map(|t| list::Row { symbol: Some(symbol::POWER), text: (*t).into(), note: String::new() })
+                    .collect();
+                let at = list::Place::sized(theme, 160, rows.len());
+                place(page, list::draw(theme, &at, &list::Look { title: "Computer", rows: &rows, chosen: Some(1), about: "Enter: choose" }));
+                place(page, notice::level(theme, symbol::SOUND, Some(0.6), false, "60%"));
+            }
+            3 => {
+                for urgent in [false, true] {
+                    let at = notice::Place::new(theme, 0, 0, 2, 2);
+                    place(page, notice::draw(theme, &at, &notice::Look {
+                        app: "Mail", title: "A letter came", lines: &["Its first line, and".into(), "the one after it.".into()],
+                        buttons: &["Open", "Later"], icon: &icon, urgent, hover: None,
+                    }));
+                }
+            }
+            4 => {
+                place(page, lock::draw(theme, &lock::Look { time: "14:32", date: "Wed 16 Dec", user: "someone", typed: 4, checking: false, about: "" }));
+                place(page, ask::draw(theme, &ask::Look { wanted: &["Change the time of the computer".into()], user: "someone", typed: 3, checking: false, wrong: "" }));
+            }
+            _ => {
+                let at = shelf::Place::new((width, high + 20));
+                let cards = vec![shelf::Card { name: "App", icon: &icon, colour: 0x3f8fd8, kept: false }; 7];
+                place(page, shelf::draw(theme, &at, &shelf::Look {
+                    cards: &cards, chosen: Some(2), searched: "", count: 7, about: "Enter: open", above: false, below: true,
+                }));
+            }
+        }
     }
 
     fn list_rows(&self, height: i32) -> usize {
-        ((height - 62 - 24 - 18) / LIST_ROW).max(1) as usize
+        ((height - 62 - 24 - 26) / LIST_ROW).max(1) as usize
     }
 
     fn shown_fonts<'a>(&self, all: &'a [String]) -> Vec<&'a str> {
@@ -392,16 +674,45 @@ impl Editor {
                 }
                 page.bar(Area::new(x + width - 4, top, 3, shown as i32 * LIST_ROW), self.first, shown, rows);
             }
+            Picking::Start(all) => {
+                page.dim("Take everything from:", x + 58, y + 5, width - 58);
+                for (row, from) in all.iter().enumerate().skip(self.first).take(shown) {
+                    let area = Area::new(x, top + (row - self.first) as i32 * LIST_ROW, width - 8, LIST_ROW);
+                    page.row(area, false, (PICKED, row));
+                    for (n, colour) in [from.ground, from.surface, from.accent, from.text].into_iter().enumerate() {
+                        page.fill(Area::new(x + 8 + n as i32 * 9, area.y + 5, 8, 8), colour);
+                    }
+                    page.written(from.name, x + 50, area.y + 5, width - 60, page.theme.text);
+                }
+                page.bar(Area::new(x + width - 4, top, 3, shown as i32 * LIST_ROW), self.first, shown, all.len());
+            }
+            Picking::Preview(_) => {}
         }
     }
 
-    pub fn wheel(&mut self, steps: f64, height: i32) {
-        let all = match &self.picking {
-            Some(Picking::Font(_, all)) => self.shown_fonts(all).len(),
-            Some(Picking::Picture(folder, all)) => all.len() + folder.parent().is_some() as usize,
-            None => return,
-        };
-        self.first = scrolled(self.first, steps, self.list_rows(height), all);
+    pub fn wheel(&mut self, now: &Theme, steps: f64, height: i32) {
+        match &self.picking {
+            Some(Picking::Preview(_)) => {}
+            Some(picking) => {
+                let all = match picking {
+                    Picking::Font(_, all) => self.shown_fonts(all).len(),
+                    Picking::Picture(folder, all) => all.len() + folder.parent().is_some() as usize,
+                    Picking::Start(all) => all.len(),
+                    Picking::Preview(_) => 0,
+                };
+                self.first = scrolled(self.first, steps, self.list_rows(height), all);
+            }
+            None => {
+                // As far as that the last of them is in sight.
+                let all = items(self.part(), Some(self.theme(now)));
+                let mut room = self.bottom(height) - TOP;
+                let shown = all.iter().rev().take_while(|item| {
+                    room -= Self::high(item, 400);
+                    room >= 0
+                }).count();
+                self.first = scrolled(self.first, steps, shown.max(1), all.len());
+            }
+        }
     }
 
     /// Pressed or dragged. Returns the theme to choose, if there is a new one.
@@ -414,32 +725,84 @@ impl Editor {
         if what != HEX {
             self.hex = None;
         }
-        let colour = COLOURS[self.colour].0;
-        let (hue, vivid, light) = hsl(self.theme(now).colour(colour));
+        let at = self.colour();
+        let colour = at.map_or(0, |at| self.theme(now).get(&PROPS[at]) as Colour);
+        let (hue, vivid, light) = hsl(colour);
+        let paint = |editor: &mut Self, to: Colour| {
+            let prop = &PROPS[at?];
+            editor.change(now, |t| t.set(prop, to as i64))
+        };
         match what {
             PART => {
-                self.part = i;
+                self.part = i.min(PARTS.len() - 1);
                 self.picking = None;
+                self.first = 0;
                 None
             }
             ROW => {
-                let key = theme::CHOICES.get(i / 8)?.0;
-                self.change(now, |t| t.choose(key, i % 8))
+                let prop = PROPS.get(i / 16)?;
+                let value = match prop.kind {
+                    Kind::Steps(all) => all.get(i % 16)?.0 as i64,
+                    _ => (i % 16) as i64,
+                };
+                self.change(now, |t| t.set(prop, value))
             }
-            NUMBER => {
-                let value = *NUMBERS.get(i / 8)?.2.get(i % 8)?;
-                self.change(now, |t| set_number(t, i / 8, value))
+            SLIDE => {
+                let prop = PROPS.get(i)?;
+                let Kind::Number(from, to, step, _) = prop.kind else { return None };
+                let value = from + (along * (to - from) as f64 / step as f64).round() as i32 * step;
+                self.change(now, |t| t.set(prop, value as i64))
+            }
+            RESET if i >= FONTS => {
+                let role = i - FONTS;
+                let font = font_of(self.theme(now).origin(), role);
+                self.change(now, |t| set_font(t, role, font))
+            }
+            RESET => {
+                let prop = PROPS.get(i)?;
+                let origin = self.theme(now).origin();
+                self.change(now, |t| t.take(prop, origin))
             }
             SWATCH => {
-                self.colour = i;
+                self.colour = Some(i);
                 None
             }
-            HUE => self.change(now, |t| t.set_colour(colour, from_hsl(along, vivid, light))),
-            VIVID => self.change(now, |t| t.set_colour(colour, from_hsl(hue, along, light))),
-            LIGHT => self.change(now, |t| t.set_colour(colour, from_hsl(hue, vivid, along))),
-            SIZE => {
-                let size = 70 + (along * 80.0 / 5.0).round() as i32 * 5;
-                self.change(now, |t| t.font_size = size.clamp(70, 150))
+            HUE => paint(self, from_hsl(along, vivid, light)),
+            VIVID => paint(self, from_hsl(hue, along, light)),
+            LIGHT => paint(self, from_hsl(hue, vivid, along)),
+            UNDO | REDO => {
+                self.step(now, what == UNDO);
+                None
+            }
+            COPY => {
+                let theme = self.theme(now);
+                let name = Self::free(theme.name);
+                let mut copy = theme.clone();
+                copy.name = theme::keep(&name);
+                if !theme.is_own() {
+                    copy.base = theme.name;
+                }
+                self.pending = Some(copy);
+                self.write();
+                Some(name)
+            }
+            START => {
+                self.picking = Some(Picking::Start(chosen::themes()));
+                self.first = 0;
+                None
+            }
+            PREVIEW => {
+                self.picking = match self.picking {
+                    Some(Picking::Preview(_)) => None,
+                    _ => Some(Picking::Preview(0)),
+                };
+                None
+            }
+            SAMPLE => {
+                if let Some(Picking::Preview(which)) = &mut self.picking {
+                    *which = (*which + if i == 0 { SAMPLES.len() - 1 } else { 1 }) % SAMPLES.len();
+                }
+                None
             }
             FONT => {
                 self.picking = Some(Picking::Font(i, lemnis_words::families()));
@@ -457,6 +820,7 @@ impl Editor {
             NO_PICTURE => self.change(now, |t| t.picture = ""),
             BACK => {
                 self.picking = None;
+                self.first = 0;
                 None
             }
             PICKED => self.picked(now, i),
@@ -465,7 +829,7 @@ impl Editor {
                 None
             }
             HEX => {
-                self.hex.get_or_insert_with(|| format!("#{:06x}", now.colour(colour)));
+                self.hex.get_or_insert_with(|| format!("#{colour:06x}"));
                 None
             }
             FORGET => {
@@ -473,7 +837,7 @@ impl Editor {
                     self.trouble = format!("Not deleted: {e}");
                 }
                 self.pending = None;
-                Some(theme::THEMES[0].name.into())
+                Some(self.theme(now).origin().name.into())
             }
             _ => None,
         }
@@ -490,11 +854,8 @@ impl Editor {
             Picking::Font(role, all) => {
                 let (role, font) = (*role, theme::keep(self.shown_fonts(all).get(row)?));
                 self.picking = None;
-                self.change(now, |t| match role {
-                    0 => t.title_font = font,
-                    1 => t.menu_font = font,
-                    _ => t.text_font = font,
-                })
+                self.first = 0;
+                self.change(now, |t| set_font(t, role, font))
             }
             Picking::Picture(folder, all) => {
                 let up = folder.parent().map(Path::to_path_buf);
@@ -510,9 +871,36 @@ impl Editor {
                     return None;
                 }
                 self.picking = None;
+                self.first = 0;
                 let path = theme::keep(&path.to_string_lossy());
                 self.change(now, |t| t.picture = path)
             }
+            Picking::Start(all) => {
+                let from = *all.get(row)?;
+                self.picking = None;
+                self.first = 0;
+                self.change(now, |t| {
+                    let (name, base) = (t.name, from.origin().name);
+                    *t = from.clone();
+                    (t.name, t.base) = (name, base);
+                })
+            }
+            Picking::Preview(_) => None,
+        }
+    }
+
+    /// Text that was pasted, into what is being written.
+    pub fn pasted(&mut self, text: &str) {
+        let text = text.trim().lines().next().unwrap_or_default();
+        if let Some(name) = &mut self.naming {
+            let room = 40 - name.chars().count().min(40);
+            name.extend(text.chars().filter(|c| !c.is_control()).take(room));
+        } else if let Some(hex) = &mut self.hex {
+            let digits: String = text.chars().filter(char::is_ascii_hexdigit).take(6).collect();
+            *hex = format!("#{}", digits.to_ascii_lowercase());
+        } else if matches!(self.picking, Some(Picking::Font(..))) {
+            self.searched.extend(text.chars().filter(|c| !c.is_control()).take(40));
+            self.first = 0;
         }
     }
 
@@ -531,17 +919,27 @@ impl Editor {
             self.trouble = "That name cannot be, or is taken".into();
             return None;
         }
-        let theme = Theme::from_text(name, &self.theme(now).to_text());
+        let mut theme = self.theme(now).clone();
+        if theme.base.is_empty() {
+            theme.base = theme.origin().name;
+        }
+        theme.name = theme::keep(name);
         if let Err(e) = chosen::keep_theme(now.name, &theme) {
             self.trouble = format!("Not kept: {e}");
             return None;
         }
         self.pending = None;
+        self.undo.clear();
+        self.redo.clear();
         Some(name.into())
     }
 
     /// Returns the theme to choose, if there is a new one.
-    pub fn typed(&mut self, now: &Theme, key: Key, _: Held) -> Option<String> {
+    pub fn typed(&mut self, now: &Theme, key: Key, held: Held) -> Option<String> {
+        // Keys held with Ctrl are not letters of what is written.
+        if held.ctrl && self.is_writing() {
+            return None;
+        }
         if let Some(name) = &mut self.naming {
             match key {
                 Key::Letter(c) if name.chars().count() < 40 => name.push(c),
@@ -560,12 +958,13 @@ impl Editor {
                 Key::Enter => {
                     let value = u32::from_str_radix(hex.trim_start_matches('#'), 16).ok().filter(|_| hex.len() == 7);
                     self.hex = None;
-                    match value {
-                        Some(value) => {
-                            let colour = COLOURS[self.colour].0;
-                            return self.change(now, |t| t.set_colour(colour, value));
+                    match (value, self.colour()) {
+                        (Some(value), Some(at)) => {
+                            let copied = self.change(now, |t| t.set(&PROPS[at], value as i64));
+                            self.released();
+                            return copied;
                         }
-                        None => self.trouble = "Six letters of 0-9 and a-f, as #3f8fd8".into(),
+                        _ => self.trouble = "Six letters of 0-9 and a-f, as #3f8fd8".into(),
                     }
                 }
                 _ => {}
@@ -581,6 +980,13 @@ impl Editor {
                 _ => {}
             }
             self.first = 0;
+            return None;
+        }
+        match key {
+            Key::Letter('z' | 'Z') if held.ctrl => self.step(now, !held.shift),
+            Key::Letter('y') if held.ctrl => self.step(now, false),
+            Key::Escape => self.picking = None,
+            _ => {}
         }
         None
     }
@@ -602,23 +1008,28 @@ mod tests {
     }
 
     #[test]
-    fn rows_say_what_is_set() {
-        let mut theme = theme::THEMES[3].clone();
-        for (key, values) in theme::CHOICES {
-            for i in 0..values.len() {
-                theme.choose(key, i);
-                assert_eq!(theme.choice(key), i, "{key}");
+    fn every_knob_has_a_row() {
+        let mut shown = Vec::new();
+        for (part, _) in PARTS {
+            for item in items(part, None) {
+                match item {
+                    Item::Knob(i) => shown.push(i),
+                    Item::Swatches(all) => shown.extend(all),
+                    _ => {}
+                }
             }
         }
-        for (row, (_, _, values)) in NUMBERS.iter().enumerate() {
-            for value in *values {
-                set_number(&mut theme, row, *value);
-                assert_eq!(number(&theme, row), *value);
-            }
+        shown.sort_unstable();
+        assert_eq!(shown, (0..PROPS.len()).collect::<Vec<_>>());
+        assert!(PROPS.iter().all(|p| !matches!(p.kind, Kind::Choice(all) if all.len() > 16)));
+        for (_, a, b, _) in PAIRS {
+            assert!(PROPS.iter().any(|p| p.key == a) && PROPS.iter().any(|p| p.key == b), "{a} {b}");
         }
-        for (_, key, values) in FRAME.iter().chain(&CANVAS).chain(&PICTURE_ROWS) {
-            let all = theme::CHOICES.iter().find(|(k, _)| k == key).unwrap().1;
-            assert_eq!(all.len(), values.len(), "{key}");
-        }
+    }
+
+    #[test]
+    fn black_on_white_is_the_furthest_apart() {
+        assert!((contrast(0x000000, 0xffffff) - 21.0).abs() < 0.01);
+        assert!((contrast(0x777777, 0x777777) - 1.0).abs() < 0.01);
     }
 }

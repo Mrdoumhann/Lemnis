@@ -87,7 +87,10 @@ enum Hold {
 
 enum Drag {
     Pan { last: Point, trail: Vec<(Instant, Point)> },
-    Move { window: Window, offset: Point, from: Point, start: Instant, was: Spot<i32, Logical> },
+    /// A box round windows, from a place on the canvas.
+    Choose { from: Point },
+    /// `wanted`: the size of its frame, chosen with the wheel on the way.
+    Move { window: Window, offset: Point, from: Point, start: Instant, was: Spot<i32, Logical>, wanted: Option<(f64, f64)> },
     Resize { window: Window, edges: Edges, from: Point, rect: Rect },
 }
 
@@ -169,6 +172,11 @@ enum Action {
     Typed(Typed),
     Sound(Ask),
     Picture(Of),
+    /// From all windows, to where the view was.
+    Back,
+    /// A key for what is playing.
+    #[cfg(feature = "screen")]
+    Media(crate::media::Say),
     /// No picture after all.
     Unpick,
     /// To another of the computer's terminals.
@@ -352,6 +360,14 @@ impl Lemnis {
                 key::KEY_XF86AudioLowerVolume => Some(Action::Sound(Ask::Down)),
                 key::KEY_XF86AudioMute => Some(Action::Sound(Ask::Mute)),
                 key::KEY_XF86AudioMicMute => Some(Action::Sound(Ask::Microphone)),
+                #[cfg(feature = "screen")]
+                key::KEY_XF86AudioPlay | key::KEY_XF86AudioPause => Some(Action::Media(crate::media::Say::PlayPause)),
+                #[cfg(feature = "screen")]
+                key::KEY_XF86AudioNext => Some(Action::Media(crate::media::Say::Next)),
+                #[cfg(feature = "screen")]
+                key::KEY_XF86AudioPrev => Some(Action::Media(crate::media::Say::Previous)),
+                #[cfg(feature = "screen")]
+                key::KEY_XF86AudioStop => Some(Action::Media(crate::media::Say::Stop)),
                 key::KEY_Print | key::KEY_Sys_Req => Some(Action::Picture(match mods {
                     m if m.shift => Of::Part,
                     m if m.alt => Of::Window,
@@ -385,6 +401,10 @@ impl Lemnis {
                 return FilterResult::Intercept(stop.then_some(Action::Unpick));
             }
             let shelf = state.ui.is_open();
+            if sym.raw() == key::KEY_Escape && state.overview.is_some() && !shelf {
+                state.input.taken.insert(code);
+                return FilterResult::Intercept(Some(Action::Back));
+            }
             // Those that only change others are for all to know of.
             if sym.is_modifier_key() {
                 return FilterResult::Forward;
@@ -478,6 +498,20 @@ impl Lemnis {
         if self.locked() && !matches!(action, Action::Sound(_) | Action::Switch(_) | Action::Password(_)) {
             return;
         }
+        // Anything else done while windows are spread out: back they go.
+        // The keys for the computer itself leave them spread.
+        #[cfg(feature = "screen")]
+        let media = matches!(action, Action::Media(_));
+        #[cfg(not(feature = "screen"))]
+        let media = false;
+        #[cfg(feature = "screen")]
+        let switch = matches!(action, Action::Switch(_));
+        #[cfg(not(feature = "screen"))]
+        let switch = false;
+        if !self.spread.is_empty() && !media && !switch && !matches!(action, Action::Back | Action::Sound(_) | Action::Picture(_)) {
+            self.gather();
+            self.overview = None;
+        }
         let area = self.area();
         match action {
             Action::Terminal => {
@@ -516,6 +550,9 @@ impl Lemnis {
                 }
             }
             Action::Picture(of) => self.take(of),
+            Action::Back => self.leave_overview(),
+            #[cfg(feature = "screen")]
+            Action::Media(say) => crate::media::say(say),
             Action::Unpick => self.stop_picking(),
             Action::Shelf if self.asking() => {}
             Action::Shelf => self.toggle_shelf(),
@@ -632,14 +669,24 @@ impl Lemnis {
                 self.camera = self.camera.panned(-dx, -dy);
                 self.dirty = true;
             }
-            Some((Drag::Move { window, offset, .. }, _)) => {
-                let at = (
-                    (world.x - offset.x).round() as i32,
-                    (world.y - offset.y).round() as i32,
-                );
-                let window = window.clone();
+            Some((Drag::Move { window, offset, from, wanted, .. }, _)) => {
+                let (window, mut held, wanted) = (window.clone(), *offset, *wanted);
+                let moved = (screen.x - from.x).hypot(screen.y - from.y) >= CLICK_PX;
+                // A click moves nothing and sizes nothing.
+                if moved {
+                    if let Some(by) = self.unsnap(&window) {
+                        held.x *= by;
+                        if let Some((Drag::Move { offset, .. }, _)) = &mut self.input.drag {
+                            *offset = held;
+                        }
+                    }
+                }
+                let at = ((world.x - held.x).round() as i32, (world.y - held.y).round() as i32);
                 if let Some(p) = self.placed_mut(&window) {
                     p.at = Some(at.into());
+                }
+                if moved {
+                    self.moving(&window, wanted);
                 }
                 self.dirty = true;
             }
@@ -651,7 +698,11 @@ impl Lemnis {
                 let bar = self.placed(&window).map_or(0, |p| p.bar_height());
                 Self::ask_size(&window, width, height - bar as f64, true);
             }
-            None => {}
+            Some((Drag::Choose { from }, _)) => {
+                let from = *from;
+                self.choosing(from);
+            }
+            None => self.at_corner(),
         }
         self.refresh_pointer();
         self.choose_under_pointer();
@@ -659,7 +710,7 @@ impl Lemnis {
     }
 
     /// Ask an app for a size it can take.
-    fn ask_size(window: &Window, width: f64, height: f64, resizing: bool) {
+    pub fn ask_size(window: &Window, width: f64, height: f64, resizing: bool) {
         let Some(toplevel) = window.toplevel() else { return };
         let (min, max) = with_states(toplevel.wl_surface(), |states| {
             let mut cached = states.cached_state.get::<SurfaceCachedState>();
@@ -723,6 +774,9 @@ impl Lemnis {
                 return;
             }
             let at = self.camera.to_world(self.input.pointer);
+            if button == LEFT && !pointer.is_grabbed() && self.pick_from_overview(at) {
+                return;
+            }
             let under = self.under(at);
             // An open menu closes by a press anywhere; that is its own affair.
             let menu = pointer.is_grabbed();
@@ -752,7 +806,13 @@ impl Lemnis {
                     self.motion.stop();
                     let last = self.input.pointer;
                     self.input.from_app = false;
-                    self.input.drag = Some((Drag::Pan { last, trail: vec![] }, button));
+                    // The left button draws a box, unless it is to move the
+                    // canvas, as the middle one does.
+                    let shift = self.seat.get_keyboard().is_some_and(|k| k.modifier_state().shift);
+                    let choose = button == LEFT && !shift && !self.modifier_held()
+                        && self.settings.get("canvas-drag") == "select";
+                    let drag = if choose { Drag::Choose { from: at } } else { Drag::Pan { last, trail: vec![] } };
+                    self.input.drag = Some((drag, button));
                     self.refresh_pointer();
                     return;
                 }
@@ -833,7 +893,7 @@ impl Lemnis {
         let from = self.input.pointer;
         self.input.from_app = from_app;
         self.input.from_bar = false;
-        self.input.drag = Some((Drag::Move { window, offset, from, start: Instant::now(), was }, LEFT));
+        self.input.drag = Some((Drag::Move { window, offset, from, start: Instant::now(), was, wanted: None }, LEFT));
         self.pointer_moved();
     }
 
@@ -872,8 +932,13 @@ impl Lemnis {
                 }
                 self.dirty = true;
             }
-            Drag::Move { window, from, start, was, .. } => {
+            Drag::Move { window, from, start, was, wanted, .. } => {
                 let p = self.input.pointer;
+                if (p.x - from.x).hypot(p.y - from.y) >= CLICK_PX {
+                    self.land(&window, wanted);
+                } else {
+                    self.marks.clear();
+                }
                 let still = (p.x - from.x).hypot(p.y - from.y) < CLICK_PX;
                 // The modifier and a click: to that window.
                 if !self.input.from_app && !self.input.from_bar && still && start.elapsed() < CLICK {
@@ -882,6 +947,19 @@ impl Lemnis {
                     }
                     self.centre(&window);
                 }
+            }
+            Drag::Choose { from } => {
+                let start = self.camera.to_screen(from);
+                let p = self.input.pointer;
+                if (p.x - start.x).hypot(p.y - start.y) >= CLICK_PX {
+                    self.chose(from);
+                    if !self.chosen.is_empty() {
+                        self.mark_chosen();
+                    }
+                } else {
+                    self.marks.clear();
+                }
+                self.dirty = true;
             }
             Drag::Resize { window, .. } => {
                 if let Some(anchor) = self.placed_mut(&window).and_then(|p| p.anchor.as_mut()) {
@@ -909,6 +987,27 @@ impl Lemnis {
         self.refresh_pointer();
     }
 
+    /// Whether a window is held, and the wheel is for its size.
+    fn wheel_on_the_move(&mut self, notches: f64) -> bool {
+        let Some((Drag::Move { window, wanted, .. }, _)) = &self.input.drag else { return false };
+        let (window, mut wanted) = (window.clone(), *wanted);
+        if notches == 0.0 || !self.settings.is_on("wheel-size") {
+            return true;
+        }
+        // Alt is the other key only where Super is the window's.
+        let tall = self.input.modifier == Modifier::Super
+            && self.seat.get_keyboard().is_some_and(|k| k.modifier_state().alt);
+        for _ in 0..notches.abs().round().max(1.0) as usize {
+            wanted = self.wheel_size(&window, wanted, notches < 0.0, tall);
+        }
+        if let Some((Drag::Move { wanted: kept, .. }, _)) = &mut self.input.drag {
+            *kept = wanted;
+        }
+        self.moving(&window, wanted);
+        self.dirty = true;
+        true
+    }
+
     fn wheel<B: InputBackend>(&mut self, event: B::PointerAxisEvent) {
         if self.locked() {
             return;
@@ -923,6 +1022,9 @@ impl Lemnis {
         let held = self.modifier_held();
         self.input.tap = None;
         if self.picking() {
+            return;
+        }
+        if self.wheel_on_the_move(notches(Axis::Vertical).unwrap_or(0.0)) {
             return;
         }
         if !pointer.is_grabbed() && self.ui_over().is_some() {

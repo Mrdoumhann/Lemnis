@@ -119,11 +119,13 @@ def use():
     pc.drag(start, (start[0] + 40, start[1] + 120))
     pc.events({'type': 'key', 'data': {'down': False, 'key': {'type': 'qcode', 'data': 'meta_l'}}})
     after = window('foot')
-    check('Super and the mouse move a window', near(after['y'] - foot['y'], 120 / zoom, 3) and after['focused'],
+    # It slides onto the grid as it is let go.
+    check('Super and the mouse move a window', near(after['y'] - foot['y'], 120 / zoom, 19) and after['focused']
+          and after['x'] % 40 == 0 and after['y'] % 40 == 0,
           f"{after['x'] - foot['x']:.0f},{after['y'] - foot['y']:.0f}")
 
     before = pc.rested()['camera']
-    pc.drag((20, 740), (320, 640))
+    pc.drag((20, 740), (320, 640), which='middle')
     after = pc.rested()['camera']
     check('the empty canvas is dragged', near((before['x'] - after['x']) * zoom, 300, 4))
     pc.to(20, 740)
@@ -224,7 +226,9 @@ def bars():
     w = one()
     pc.drag(on(200, 16), tuple(a + b for a, b in zip(on(200, 16), (90, 60))))
     v = one()
-    check('its title bar moves a window', near(v['x'] - w['x'], 90) and near(v['y'] - w['y'], 60))
+    # Let go, it slides onto the grid.
+    onto = lambda v: round(v / 40) * 40
+    check('its title bar moves a window', v['x'] == onto(w['x'] + 90) and v['y'] == onto(w['y'] + 60), (w, v))
     camera = pc.rested()['camera']
     pc.to(*on(200, 16))
     pc.click()
@@ -723,48 +727,60 @@ def own():
     themes = lambda: pc.run('cat ~/.config/lemnis/themes 2>/dev/null')
     said = lambda key: next((l.split('=', 1)[1].strip() for l in themes().split('\n') if l.startswith(key + ' ')), '')
     pc.shot('editor-frame')
-    press('lemnis-settings', 234, 150)
-    check('a change to one of Lemnis\'s makes a copy', '[My Paper]' in themes() and said('shadow') == 'yes'
+    # Window: the title in the middle.
+    press('lemnis-settings', 174, 40)
+    pc.shot('editor-window')
+    press('lemnis-settings', 259, 210)
+    check('a change to one of Lemnis\'s makes a copy', '[My Paper]' in themes() and said('centred') == 'yes'
           and pc.state()['theme'] == 'My Paper', (themes(), pc.state()['theme']))
     beside = lambda shot: shot.crop((0, 0, 260, 700))
     # Colours: the accent, by its hue.
-    press('lemnis-settings', 270, 42)
+    press('lemnis-settings', 128, 40)
     pc.shot('editor-colours')
     before = picture('own-before')
     w = window('lemnis-settings')
     s = pc.rested()
     zoom = s['camera']['zoom']
     at = lambda x, y: ((w['x'] + 2 * x - s['camera']['x']) * zoom, (w['y'] + 32 + 2 * y - s['camera']['y']) * zoom)
-    pc.drag(at(200, 145), at(380, 145))
+    was = said('accent')
+    pc.drag(at(200, 283), at(380, 283))
     time.sleep(0.8)
-    check('its colour is changed, and seen at once', said('accent') not in ('', '#f0667a') and alike(before, picture('own-after')) > 0.01,
-          (said('accent'), f"{alike(before, picture('own-after')):.1%}"))
+    changed = said('accent')
+    check('its colour is changed, and seen at once', changed != was and alike(before, picture('own-after')) > 0.01,
+          (was, changed, f"{alike(before, picture('own-after')):.1%}"))
+    press('lemnis-settings', 124, 365)
+    check('a drag is taken back as one', said('accent') == was, (was, said('accent')))
+    press('lemnis-settings', 164, 365)
+    check('and made again', said('accent') == changed, (changed, said('accent')))
+    pc.keys('ctrl', 'z')
+    time.sleep(0.4)
+    check('Ctrl+Z too', said('accent') == was, (was, said('accent')))
     # The canvas: another pattern, farther apart, and a blend.
-    press('lemnis-settings', 216, 42)
+    press('lemnis-settings', 363, 40)
     before = beside(picture('canvas-before'))
-    press('lemnis-settings', 373, 70)
-    press('lemnis-settings', 230, 90)
-    press('lemnis-settings', 234, 130)
+    press('lemnis-settings', 394, 67)
+    press('lemnis-settings', 251, 108)
+    press('lemnis-settings', 256, 148)
     pc.shot('editor-canvas')
     check('the canvas takes another pattern, spacing and blend', (said('canvas'), said('spacing'), said('blend')) == ('board', '2', 'down')
           and alike(before, beside(picture('canvas-after'))) > 0.05, (themes(), f"{alike(before, beside(picture('canvas-after'))):.1%}"))
     # A picture behind it, chosen among the pictures.
     pc.run("mkdir -p ~/Pictures && gjs -c \"const P=imports.gi.GdkPixbuf.Pixbuf;const p=P.new(0,false,8,320,200);"
            "p.fill(0xe07020ff);p.savev(imports.gi.GLib.get_home_dir()+'/Pictures/backdrop.png','png',[],[]);\"")
-    press('lemnis-settings', 230, 172)
+    press('lemnis-settings', 321, 168)
     pc.shot('editor-pictures')
     press('lemnis-settings', 200, 113)
-    press('lemnis-settings', 188, 212)
+    press('lemnis-settings', 210, 208)
     time.sleep(1.5)
     shot = picture('canvas-picture')
     corner = shot.getpixel((40, 450))
     check('a picture is behind the canvas', said('picture').endswith('/Pictures/backdrop.png') and said('over') == 'no'
           and abs(corner[0] - 224) < 12 and abs(corner[1] - 112) < 12 and abs(corner[2] - 32) < 12, (said('picture'), said('over'), corner, pc.run('grep -i picture /tmp/lemnis.log | tail -3; ls -la ~/Pictures')))
-    press('lemnis-settings', 478, 172)
+    press('lemnis-settings', 473, 168)
     time.sleep(0.6)
     check('and taken away', said('picture') == '' and picture('canvas-no-picture').getpixel((40, 450)) != corner)
     # Fonts: of titles, found by a part of their name.
-    press('lemnis-settings', 170, 42)
+    press('lemnis-settings', 322, 40)
     pc.shot('editor-text')
     press('lemnis-settings', 260, 71)
     for k in 'mono':
@@ -775,6 +791,12 @@ def own():
     time.sleep(0.6)
     check('titles are in another font', 'Mono' in said('title-font'), said('title-font'))
     pc.shot('settings-own-theme')
+    # Looking at what cannot be called up.
+    press('lemnis-settings', 347, 365)
+    for n in range(6):
+        pc.shot(f'editor-preview-{n}')
+        press('lemnis-settings', 495, 71)
+    press('lemnis-settings', 129, 71)
     pc.keys('meta_l', 't')
     time.sleep(0.4)
     check('Super+T goes round them too', pc.state()['theme'] == '16-bit', pc.state()['theme'])
@@ -1729,9 +1751,240 @@ loop.run();
     pc.shot('show-in-folder')
 
 
-signal.alarm(1200)
-chosen = [p for p in (use, bars, looks, apps, x11, lists, own, chooser, keys, signs, lock, told, crash) if p.__name__ in sys.argv[1:] or not sys.argv[1:]]
+def arrange():
+    """Windows sized and put in order, the screen's corners, and notes."""
+    until(pc.state, 30)
+    for title in ('One', 'Two'):
+        pc.start('foot', '-T', title)
+        until(lambda: any(w['title'] == title for w in pc.state()['windows']), 15)
+    window = lambda title: next(w for w in pc.state()['windows'] if w['title'] == title)
+
+    def on(x, y):
+        """A place on the canvas, on the screen."""
+        c = pc.rested()['camera']
+        return ((x - c['x']) * c['zoom'], (y - c['y']) * c['zoom'])
+
+    def bar(title):
+        w = window(title)
+        return on(w['x'] + w['width'] / 3, w['y'] + w['bar'] / 2)
+
+    c = pc.rested()['camera']
+    was = window('Two')
+    start = bar('Two')
+    pc.drag(start, (start[0] + 37, start[1] + 53))
+    pc.rested()
+    now = window('Two')
+    check('a window let go slides onto the grid', now['x'] % 40 == 0 and now['y'] % 40 == 0, (now['x'], now['y']))
+
+    pc.to(*bar('Two'))
+    pc.button(True)
+    pc.to(400, 400)
+    pc.to(1, 400)
+    time.sleep(0.3)
+    pc.shot('edge-shown')
+    pc.button(False)
+    time.sleep(0.8)
+    half, c = window('Two'), pc.rested()['camera']
+    check('let go at the left edge it takes that half', near(half['width'], 800, 12) and near(half['height'], ROOM, 24)
+          and near(half['x'], c['x'], 2) and near(half['y'], c['y'], 2), (half, c))
+    start = bar('Two')
+    pc.drag(start, (start[0] + 500, start[1] + 100))
+    time.sleep(0.8)
+    check('and dragged off it has its size again', near(window('Two')['width'], was['width'], 12), (window('Two')['width'], was['width']))
+
+    before = window('Two')['width']
+    pc.to(*bar('Two'))
+    pc.button(True)
+    pc.to(*(a + 20 for a in bar('Two')))
+    pc.click('wheel-up')
+    time.sleep(0.5)
+    pc.button(False)
+    time.sleep(0.8)
+    check('the wheel makes a held window wider', window('Two')['width'] > before + 40, (before, window('Two')['width']))
+
+    pc.keys('meta_l', '0')
+    pc.rested()
+    pc.keys('meta_l', 'minus')
+    pc.rested()
+    pc.drag((10, 10), (1590, 780))
+    menu = lambda: pc.state().get('menu')
+    check('a box round windows asks what to do with them', bool(until(menu, 5)) and menu()['kind'] == 'Chosen', pc.state().get('menu'))
+    pc.shot('chosen')
+    row = lambda text: next(r for r in menu()['rows'] if r['text'] == text)
+    places = lambda: {t: (window(t)['x'], window(t)['y']) for t in ('One', 'Two')}
+    scattered = places()
+
+    def do(text):
+        r = row(text)
+        pc.to(*r['at'])
+        pc.click()
+        time.sleep(0.8)
+
+    do('In a row')
+    check('in a row, tops in line', window('One')['y'] == window('Two')['y'] and places() != scattered, places())
+    pc.drag((10, 10), (1590, 780))
+    until(menu, 5)
+    do('Undo arrange')
+    check('and put back', places() == scattered, (places(), scattered))
+
+    c = pc.rested()['camera']
+    pc.ask(f"fly {c['x']} {c['y']} 1")
+    s = pc.rested()
+    pc.to(800, 450)
+    pc.to(0, 0)
+    time.sleep(1)
+    shown = pc.rested()['camera']
+    pc.shot('corner')
+    check('the top left corner shows all windows', shown != s['camera'], (s['camera'], shown))
+    pc.to(800, 450)
+    pc.to(0, 0)
+    time.sleep(1)
+    check('and again goes back', near(pc.rested()['camera']['zoom'], s['camera']['zoom'], 0.01)
+          and near(pc.rested()['camera']['x'], s['camera']['x'], 2), (s['camera'], pc.state()['camera']))
+    pc.to(800, 450)
+
+    pc.ask('show-all')
+    pc.rested()
+    pc.run("sed -i '/^corner-top-right/d' ~/.config/lemnis/settings; echo 'corner-top-right = reveal' >> ~/.config/lemnis/settings")
+    time.sleep(1)
+    was = places()
+    pc.to(1599, 0)
+    time.sleep(1)
+    pc.rested()
+    pc.shot('spread')
+    check('spread out, each is moved beside the others', pc.state()['windows'] and places() != was, (was, places()))
+    pc.keys('esc')
+    time.sleep(0.8)
+    check('and put back where it was', places() == was, (was, places()))
+    pc.to(800, 450)
+
+    # ---- notes ----
+    pc.run('pkill foot; true')
+    time.sleep(0.5)
+    files = lambda: pc.run('cat ~/.local/share/gnome-canvas/notes/*.json 2>/dev/null; echo')
+    pc.start('env', 'PATH=$HOME/own:$PATH', 'lemnis-own', 'notes')
+    notes = lambda: [w for w in pc.state()['windows'] if w['app'] == 'lemnis-notes']
+    check('the notes open', bool(until(notes, 10)))
+    pc.rested()
+    w = notes()[0]
+    pc.to(*on(w['x'] + 2 * (w['width'] / 2 - 31), w['y'] + w['bar'] + 2 * 17))
+    pc.click()
+    check('a new note has a window of its own', bool(until(lambda: len(notes()) == 2, 10)), notes())
+    time.sleep(1.5)
+    pc.rested()
+    for k in ('t', 'e', 'a'):
+        pc.keys(k)
+    pc.keys('ret')
+    for k in ('e', 'g', 'g'):
+        pc.keys(k)
+    check('what is written is kept in its file', bool(until(lambda: '"text":"tea\\negg"' in files(), 5)), files())
+    pc.keys('ctrl', 'z')
+    check('and taken back', bool(until(lambda: '"text":"tea\\n"' in files(), 5)), files())
+    pc.shot('notes')
+
+    # ---- the canvas's page of the settings ----
+    pc.run('pkill -f "lemnis-own note"; true')
+    time.sleep(0.5)
+    pc.start('env', 'PATH=$HOME/own:$PATH', 'lemnis-own', 'settings', 'canvas')
+    settings = lambda: next(w for w in pc.state()['windows'] if w['app'] == 'lemnis-settings')
+    until(settings, 10)
+    pc.rested()
+    w = settings()
+    # The third switch: the wheel sizes a moved window.
+    pc.to(*on(w['x'] + 2 * 200, w['y'] + w['bar'] + 2 * (28 + 2 * 19 + 8)))
+    pc.click()
+    kept = lambda: pc.run('cat ~/.config/lemnis/settings* 2>/dev/null; echo')
+    check('a switch there is kept', bool(until(lambda: 'wheel-size = no' in kept(), 5)), kept())
+    pc.shot('canvas-settings')
+
+    # ---- the size a new window opens at ----
+    pc.run("printf 'new-height = full\\nsize-rules = half-one quarter half\\n' >> ~/.config/lemnis/settings")
+    time.sleep(1)
+    for app in ('tall-one', 'half-one'):
+        pc.start('foot', '-a', app, '-T', app)
+        until(lambda: any(w['title'] == app for w in pc.state()['windows']), 15)
+        time.sleep(1)
+    pc.rested()
+    tall, half = window('tall-one'), window('half-one')
+    check('a new window has all the height', near(tall['height'], ROOM - 32, 24), tall)
+    check('an app with a size of its own has that', near(half['width'], 392, 16) and near(half['height'], (ROOM - 32) / 2, 24), half)
+
+    # ---- the trash, as a shortcut of the dock asks for it ----
+    pc.start('env', 'PATH=$HOME/own:$PATH', 'lemnis-own', 'files', 'trash:///')
+    check('the trash opens', bool(until(lambda: any(w['app'] == 'lemnis-files' and w['title'] == 'Trash' for w in pc.state()['windows']), 10)),
+          [w['title'] for w in pc.state()['windows']])
+    pc.rested()
+    pc.shot('trash')
+    pc.run('pkill -f "lemnis-own files"; true')
+    time.sleep(0.5)
+
+    # ---- the measures in the dock ----
+    pc.run("echo 'dock-perf = yes' >> ~/.config/lemnis/settings")
+    check('the processor and memory are in the dock', bool(until(lambda: 'perf' in pc.state()['dock']['signs'], 8)), pc.state()['dock']['signs'])
+
+    # ---- folders of apps ----
+    pc.run("echo 'app-folders = Tools: foot, lemnis-notes' >> ~/.config/lemnis/settings")
+    time.sleep(1)
+    pc.keys('meta_l')
+    shelf = lambda: pc.state()['shelf']
+    until(shelf, 5)
+    check('a folder of apps comes first', bool(until(lambda: shelf()['cards'][0]['id'] == 'folder:Tools', 8)), shelf())
+    pc.to(*shelf()['cards'][0]['at'])
+    pc.click()
+    check('a press opens it', bool(until(lambda: sorted(c['id'] for c in shelf()['cards']) == ['foot', 'lemnis-notes'], 5)), shelf())
+    pc.shot('folder')
+    pc.keys('esc')
+    check('and Escape goes back', bool(until(lambda: shelf()['cards'][0]['id'] == 'folder:Tools', 5)), shelf())
+    pc.keys('esc')
+    time.sleep(0.5)
+
+    # ---- the canvas rains ----
+    pc.run('pkill foot; true')
+    pc.run("printf '[Rainy]\\nbase = 16-bit night\\ncanvas = rain\\ndot = #3fdc6a\\n' > ~/.config/lemnis/themes; "
+           "sed -i '/^theme /d' ~/.config/lemnis/settings; echo 'theme = Rainy' >> ~/.config/lemnis/settings")
+    time.sleep(2)
+    first = picture('rain').crop((0, 0, 1600, 700))
+    time.sleep(1)
+    check('the canvas rains', first.tobytes() != picture('rain').crop((0, 0, 1600, 700)).tobytes())
+
+
+def tray():
+    """An app's sign beside the clock, its list, and the keys for what plays."""
+    until(pc.state, 30)
+    pc.start('gjs', '-m', '/opt/lemnis/sign.js')
+    told = lambda: pc.run('cat /tmp/sign.log 2>/dev/null; echo')
+    signs = lambda: pc.state()['dock']['signs']
+    check('an app shows its sign beside the clock', bool(until(lambda: 'tray(0)' in signs(), 15)), (signs(), told()))
+    sign = signs()['tray(0)']
+    check('by its name', sign['says'] == 'Sign app', sign)
+    pc.shot('tray')
+    pc.to(*sign['at'])
+    pc.click()
+    check('a press is told to it', bool(until(lambda: 'Activate\n' in told(), 5)), told())
+    pc.click('right')
+    menu = lambda: pc.state().get('menu')
+    check('the right button brings its list', bool(until(menu, 5)) and [r['text'] for r in menu()['rows']] == ['Open it', 'Grey', 'Quit'], menu())
+    pc.shot('tray-list')
+    pc.to(*menu()['rows'][2]['at'])
+    pc.click()
+    check('and the row chosen is told to it', bool(until(lambda: 'Event 4 clicked' in told(), 5)), told())
+    # The virtual keyboard has no keys for what plays: asked as they would.
+    for key, said in (('play', 'PlayPause'), ('next', 'Next'), ('previous', 'Previous')):
+        pc.ask(f'media {key}')
+        check(f'{key} is told to what plays', bool(until(lambda: f'{said}\n' in told(), 5)), told())
+    pc.run('pkill -f sign.js; true')
+    check('and the sign goes with the app', bool(until(lambda: 'tray(0)' not in signs(), 8)), signs())
+
+
+chosen = [p for p in (use, bars, looks, apps, x11, lists, own, chooser, keys, signs, lock, told, crash, arrange, tray) if p.__name__ in sys.argv[1:] or not sys.argv[1:]]
+def hung(*_):
+    raise TimeoutError('a part did not end')
+
+
+signal.signal(signal.SIGALRM, hung)
 for part in chosen:
+    # No part hangs for ever.
+    signal.alarm(600)
     pc = Computer()
     try:
         part()

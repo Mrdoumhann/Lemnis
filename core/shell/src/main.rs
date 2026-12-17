@@ -6,6 +6,7 @@
 
 #[cfg(feature = "screen")]
 mod agent;
+mod arrange;
 #[cfg(feature = "screen")]
 mod auth;
 mod backdrop;
@@ -16,12 +17,16 @@ mod bus;
 mod clips;
 mod clock;
 mod control;
+mod corners;
 mod ending;
 mod input;
 #[cfg(feature = "screen")]
 mod lock;
+#[cfg(feature = "screen")]
+mod media;
 mod menu;
 mod notices;
+mod perf;
 mod picture;
 mod protocols;
 mod render;
@@ -34,6 +39,8 @@ mod sound;
 mod state;
 #[cfg(feature = "screen")]
 mod system;
+#[cfg(feature = "screen")]
+mod tray;
 mod ui;
 mod windowed;
 mod x11;
@@ -75,6 +82,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         bus::listen(&mut state)?;
         system::listen(&mut state)?;
         agent::listen(&mut state)?;
+        tray::listen(&mut state)?;
     }
     tracing::info!(socket = ?state.socket, "ready");
 
@@ -82,6 +90,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !command.is_empty() {
         state.spawn(&command, None);
     }
+    perf::watch(&state.handle)?;
+    state::Lemnis::keep_raining(&state.handle)?;
     event_loop.run(None, &mut state, |state| state.after_events())?;
     #[cfg(feature = "screen")]
     if let Some(what) = state.then {

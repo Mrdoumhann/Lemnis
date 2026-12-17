@@ -2,7 +2,7 @@
 //! (Blender, mpv, most games). Others, GNOME's for one, draw their own.
 
 use lemnis_canvas::{Point, Rect};
-use lemnis_pixels::theme::{ORDINARY, PIXEL};
+use lemnis_pixels::theme::{Num, ORDINARY, PIXEL};
 use lemnis_pixels::{bar, bar::Button, font, Theme, UNIT};
 use smithay::{backend::renderer::gles::GlesRenderer, input::pointer::CursorIcon};
 
@@ -10,9 +10,16 @@ use lemnis_words::Words;
 
 use crate::{input::Edges, picture::Picture};
 
-pub const HEIGHT: i32 = bar::HEIGHT * UNIT;
-/// The line around a window, outside of it.
-pub const EDGE: i32 = bar::EDGE * UNIT;
+/// Of a bar, the line above it included.
+pub fn height(theme: &Theme) -> i32 {
+    bar::height(theme) * UNIT
+}
+
+/// Of the line around a window, outside of it.
+pub fn edge(theme: &Theme) -> i32 {
+    bar::edge(theme) * UNIT
+}
+
 /// How far from its edge a window is still taken by it, on the screen.
 const GRIP: f64 = 6.0;
 /// And how far from a corner along the edge both sides are.
@@ -40,7 +47,7 @@ impl Part {
 
 /// What of a window's frame, its bar the top of it, is at a point of the
 /// canvas. The inside is the app's.
-pub fn part_at(frame: Rect, at: Point, zoom: f64) -> Option<Part> {
+pub fn part_at(theme: &Theme, frame: Rect, at: Point, zoom: f64) -> Option<Part> {
     let (x, y) = (at.x - frame.x, at.y - frame.y);
     let grip = GRIP / zoom;
     if x < -grip || y < -grip || x >= frame.width + grip || y >= frame.height + grip {
@@ -63,12 +70,13 @@ pub fn part_at(frame: Rect, at: Point, zoom: f64) -> Option<Part> {
         }
         return Some(Part::Edge(edges));
     }
-    if y >= HEIGHT as f64 {
+    if y >= height(theme) as f64 {
         return None;
     }
     // The bar is as much wider than the window as the line on each side.
-    let from_right = (frame.width - x + EDGE as f64) / UNIT as f64;
-    Some(match bar::button_at(from_right) {
+    let line = edge(theme) as f64;
+    let (along, width) = ((x + line) / UNIT as f64, (frame.width + 2.0 * line) / UNIT as f64);
+    Some(match bar::button_at(theme, along, width) {
         Some(Button::Close) => Part::Close,
         Some(Button::Fill) => Part::Fill,
         None => Part::Title,
@@ -128,13 +136,13 @@ impl Bar {
         words: &mut Words,
         renderer: &mut GlesRenderer,
     ) -> Result<Self, smithay::backend::renderer::gles::GlesError> {
-        let width = pixels(look.width);
+        let width = pixels(look.theme, look.width);
         let room = bar::room(look.theme, width);
         // Also where the pixel font lacks a letter: all of it then, not half.
         let font = look.theme.title_font;
         let ordinary = (font != PIXEL || !font::has(&look.title)) && room > 12;
         let font = if font == PIXEL { ORDINARY } else { font };
-        let size = 7.0 * look.theme.font_size as f64 / 100.0;
+        let size = 7.0 * look.theme.font_size as f64 / 100.0 * look.theme.n(Num::TitleSize) as f64 / 100.0;
         let scale = look.scale * look.zoom * UNIT as f64;
         let line = ordinary.then(|| words.line_in(font, &look.title, size * scale, room as f64 * scale));
         let (image, title) = lemnis_pixels::at_density(scale, || bar::draw(look.theme, &bar::Look {
@@ -151,7 +159,7 @@ impl Bar {
         }));
         let title = match line.filter(|l| l.width() > 0) {
             Some(line) => {
-                let (pixels, size) = line.draw(words, title.ink, (HEIGHT as f64 * look.scale * look.zoom) as i32);
+                let (pixels, size) = line.draw(words, title.ink, (height(look.theme) as f64 * look.scale * look.zoom) as i32);
                 Some((Picture::new(renderer, &pixels, size)?, title.x * UNIT))
             }
             None => None,
@@ -166,8 +174,8 @@ impl Bar {
 }
 
 /// How many pixels the frame of a window so wide has.
-fn pixels(width: i32) -> i32 {
-    (width.max(1) + UNIT - 1) / UNIT + 2 * bar::EDGE
+fn pixels(theme: &Theme, width: i32) -> i32 {
+    (width.max(1) + UNIT - 1) / UNIT + 2 * bar::edge(theme)
 }
 
 #[cfg(test)]
@@ -177,7 +185,8 @@ mod tests {
     #[test]
     fn parts() {
         let frame = Rect::new(100.0, 50.0, 400.0, 300.0);
-        let at = |x, y, zoom| part_at(frame, Point { x, y }, zoom);
+        let theme = &lemnis_pixels::theme::THEMES[0];
+        let at = |x, y, zoom| part_at(theme, frame, Point { x, y }, zoom);
         assert_eq!(at(300.0, 60.0, 1.0), Some(Part::Title));
         assert_eq!(at(479.0, 66.0, 1.0), Some(Part::Close));
         assert_eq!(at(455.0, 66.0, 1.0), Some(Part::Fill));
@@ -192,7 +201,8 @@ mod tests {
     #[test]
     fn an_odd_width_is_covered() {
         for width in 1..9 {
-            let over = pixels(width) * UNIT - width - 2 * EDGE;
+            let theme = &lemnis_pixels::theme::THEMES[0];
+            let over = pixels(theme, width) * UNIT - width - 2 * edge(theme);
             assert!((0..UNIT).contains(&over), "{width}");
         }
     }

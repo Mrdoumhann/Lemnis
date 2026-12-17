@@ -15,7 +15,21 @@ use std::{
 };
 
 /// All there are, and what each is when nothing was chosen.
-pub const NAMES: [(&str, &str); 22] = [
+pub const NAMES: [(&str, &str); 36] = [
+    ("canvas-drag", "select"),
+    ("corner-top-left", "windows"),
+    ("new-width", "app"),
+    ("dock-perf", "no"),
+    ("app-folders", ""),
+    ("new-height", "app"),
+    ("size-rules", ""),
+    ("corner-top-right", "nothing"),
+    ("corner-bottom-right", "nothing"),
+    ("corner-bottom-left", "nothing"),
+    ("edge-snap", "yes"),
+    ("wheel-size", "yes"),
+    ("grid-snap", "yes"),
+    ("guides", "yes"),
     ("theme", "16-bit"),
     ("dock", ""),
     ("scale", "1"),

@@ -99,6 +99,42 @@ pub fn all(places: &Places) -> Vec<App> {
     apps
 }
 
+/// Pictures by their names, for who shows an app's sign and not the app.
+pub struct Pictures(icons::Finder);
+
+impl Pictures {
+    pub fn new(places: &Places) -> Self {
+        Self(icons::Finder::new(&places.data))
+    }
+
+    /// The smooth one of a name or a file; `beside` is a folder of the app's
+    /// own, looked into first.
+    pub fn find(&self, name: &str, beside: &str) -> Option<Image> {
+        let own = || {
+            let folder = Some(Path::new(beside)).filter(|p| p.is_absolute() && !name.contains('/'))?;
+            let mut file = None;
+            walk_all(folder, 4, &mut |f| {
+                if file.is_none() && f.file_stem().is_some_and(|s| s == name) {
+                    file = Some(f.to_path_buf());
+                }
+            });
+            self.0.find(file?.to_str()?)
+        };
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| own().or_else(|| self.0.find(name)))).ok()
+            .flatten().map(|(_, smooth)| smooth)
+    }
+}
+
+fn walk_all(folder: &Path, depth: u32, file: &mut impl FnMut(&Path)) {
+    for path in fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()) {
+        if path.is_dir() && depth > 0 {
+            walk_all(&path, depth - 1, file);
+        } else {
+            file(&path);
+        }
+    }
+}
+
 fn entries(places: &Places) -> Vec<Entry> {
     let mut found: BTreeMap<String, PathBuf> = BTreeMap::new();
     for data in &places.data {

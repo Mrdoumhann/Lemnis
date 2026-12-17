@@ -75,6 +75,10 @@ pub struct Placed {
     pub entered: bool,
     /// Its title bar is Lemnis's.
     pub barred: bool,
+    /// What that bar and line are made after.
+    pub theme: &'static lemnis_pixels::Theme,
+    /// The size it had before it was sized at an edge of the screen.
+    pub snapped: Option<Size<i32, Logical>>,
     pub fullscreen: bool,
     pub bar: Option<Bar>,
     /// Of the line on three of its sides, of its shadow on two, and of the
@@ -100,11 +104,11 @@ impl Placed {
     }
 
     pub fn bar_height(&self) -> i32 {
-        if self.barred && !self.fullscreen { bar::HEIGHT } else { 0 }
+        if self.barred && !self.fullscreen { bar::height(self.theme) } else { 0 }
     }
 
     pub fn part_at(&self, at: Point, zoom: f64) -> Option<Part> {
-        (self.bar_height() > 0).then(|| bar::part_at(self.rect()?, at, zoom)).flatten()
+        (self.bar_height() > 0).then(|| bar::part_at(self.theme, self.rect()?, at, zoom)).flatten()
     }
 
     pub fn surface(&self) -> &WlSurface {
@@ -182,6 +186,8 @@ pub struct Lemnis {
     #[cfg(feature = "screen")]
     pub agent: Option<std::sync::mpsc::Sender<crate::agent::Answer>>,
     #[cfg(feature = "screen")]
+    pub tray: Option<crate::tray::Tray>,
+    #[cfg(feature = "screen")]
     pub asked: Option<crate::agent::Asked>,
     /// For the computer to do when Lemnis has ended.
     #[cfg(feature = "screen")]
@@ -190,6 +196,23 @@ pub struct Lemnis {
 
     /// The lowest first.
     pub windows: Vec<Placed>,
+    /// Over the windows while one is moved.
+    pub marks: Vec<crate::arrange::Seen>,
+    /// Those a box was drawn round.
+    pub chosen: Vec<Window>,
+    /// Their outlines are up.
+    pub outlined: bool,
+    /// The pointer is in a corner of the screen, and it has done its thing.
+    pub cornered: bool,
+    /// Where the view was before all windows were shown to pick one.
+    /// Where windows were before they were spread out to pick one.
+    pub perf: crate::perf::Perf,
+    pub spread: Vec<(Window, smithay::utils::Point<i32, smithay::utils::Logical>)>,
+    pub overview: Option<Camera>,
+    /// Where it was before it last flew somewhere.
+    pub previous: Option<Camera>,
+    /// Where those last put in order were, and how large.
+    pub undone: Vec<(Window, Spot<i32, Logical>, Size<i32, Logical>)>,
     pub focused: Option<Window>,
     pub camera: Camera,
     pub motion: Motion,
@@ -277,11 +300,22 @@ impl Lemnis {
             #[cfg(feature = "screen")]
             agent: None,
             #[cfg(feature = "screen")]
+            tray: None,
+            #[cfg(feature = "screen")]
             asked: None,
             #[cfg(feature = "screen")]
             then: None,
             dirty: true,
             windows: Vec::new(),
+            marks: Vec::new(),
+            chosen: Vec::new(),
+            outlined: false,
+            cornered: false,
+            perf: Default::default(),
+            spread: Vec::new(),
+            overview: None,
+            previous: None,
+            undone: Vec::new(),
             focused: None,
             camera: Camera::default(),
             motion: Motion::default(),
@@ -399,6 +433,7 @@ impl Lemnis {
     }
 
     pub fn fly(&mut self, to: Camera) {
+        self.previous = Some(self.camera);
         self.motion.fly(self.camera, to);
         self.dirty = true;
     }
@@ -585,7 +620,7 @@ impl Lemnis {
         p.fullscreen = all;
         // Before its first picture, what it asked for is all there is to go by.
         let asked = toplevel.with_pending_state(|s| s.decoration_mode) == Some(Decoration::ServerSide);
-        let bar = if asked && !p.fullscreen { bar::HEIGHT } else { 0 };
+        let bar = if asked && !p.fullscreen { bar::height(p.theme) } else { 0 };
         let size = if on {
             p.restore = p.restore.or(current);
             Some((area.width as i32, area.height as i32 - bar).into())

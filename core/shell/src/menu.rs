@@ -13,6 +13,10 @@ use crate::ending::Why;
 pub enum Kind {
     Computer,
     Copied,
+    /// What to do with the windows a box was drawn round.
+    Chosen,
+    /// An app's own list, from its sign beside the clock.
+    Tray,
 }
 
 pub struct Menu {
@@ -22,6 +26,8 @@ pub struct Menu {
     first: usize,
     /// Of the wheel, less than a row.
     rest: f64,
+    /// Where the pointer was as it came up, in Lemnis pixels of the screen.
+    at: (i32, i32),
 }
 
 #[derive(PartialEq)]
@@ -42,6 +48,27 @@ const COMPUTER: [(symbol::Symbol, &str); 5] = [
 ];
 
 impl Lemnis {
+    /// Up, whatever was.
+    #[cfg(feature = "screen")]
+    pub fn open_menu(&mut self, kind: Kind) {
+        self.ui.menu = None;
+        self.toggle_menu(kind);
+    }
+
+    #[cfg(feature = "screen")]
+    fn tray_rows(&self) -> &[crate::tray::Row] {
+        self.tray.as_ref().map(|t| t.rows.as_slice()).unwrap_or_default()
+    }
+
+    /// The row as it is said.
+    fn tray_text(&self, _index: usize) -> String {
+        #[cfg(feature = "screen")]
+        if let Some(row) = self.tray_rows().get(_index) {
+            return row.text.clone();
+        }
+        String::new()
+    }
+
     pub fn toggle_menu(&mut self, kind: Kind) {
         let was = self.ui.menu.take().map(|m| m.kind);
         if self.ui.is_open() {
@@ -51,7 +78,9 @@ impl Lemnis {
         let may = kind != Kind::Computer || !self.backend.windowed();
         if was != Some(kind) && may {
             self.motion.stop();
-            self.ui.menu = Some(Menu { kind, chosen: 0, first: 0, rest: 0.0 });
+            let pointer = self.input.pointer;
+            let at = ((pointer.x / UNIT as f64) as i32, (pointer.y / UNIT as f64) as i32);
+            self.ui.menu = Some(Menu { kind, chosen: 0, first: 0, rest: 0.0, at });
         }
         self.dirty = true;
         self.refresh_pointer();
@@ -61,6 +90,11 @@ impl Lemnis {
         match kind {
             Kind::Computer => COMPUTER.len(),
             Kind::Copied => self.clips.len(),
+            Kind::Chosen => self.deeds().len(),
+            #[cfg(feature = "screen")]
+            Kind::Tray => self.tray_rows().len(),
+            #[cfg(not(feature = "screen"))]
+            Kind::Tray => 0,
         }
     }
 
@@ -68,10 +102,24 @@ impl Lemnis {
         let menu = self.ui.menu.as_ref()?;
         let room = self.room();
         let (width, height) = ((room.width / UNIT as f64) as i32, (room.height / UNIT as f64) as i32);
-        let count = self.menu_length(menu.kind).clamp(1, list::Place::most(height - 20).min(10));
-        let mut place = list::Place::sized(if menu.kind == Kind::Computer { 150 } else { 300.min(width) }, count);
+        let count = self.menu_length(menu.kind).clamp(1, list::Place::most(self.theme, height - 20).min(10));
+        let wide = match menu.kind {
+            Kind::Copied => 300.min(width),
+            Kind::Tray => 220.min(width),
+            _ => 150,
+        };
+        let mut place = list::Place::sized(self.theme, wide, count);
         place.x = (width - place.width) / 2;
         place.y = (height - place.height) / 2;
+        if menu.kind == Kind::Chosen {
+            place.x = menu.at.0.clamp(0, (width - place.width).max(0));
+            place.y = menu.at.1.clamp(0, (height - place.height).max(0));
+        }
+        if menu.kind == Kind::Tray {
+            // Over the signs, where the pointer was.
+            place.x = (menu.at.0 - place.width / 2).clamp(0, (width - place.width).max(0));
+            place.y = (menu.at.1 - place.height - 14).clamp(0, (height - place.height).max(0));
+        }
         if menu.kind == Kind::Computer {
             if let Some((x, y)) = self.power_sign() {
                 place.x = (x - place.width / 2).clamp(0, (width - place.width).max(0));
@@ -149,9 +197,20 @@ impl Lemnis {
         let Some(kind) = self.ui.menu.as_ref().map(|m| m.kind).filter(|k| index < self.menu_length(*k)) else {
             return;
         };
+        // Asked before the menu is gone: the rows are of what there is now.
+        let deed = self.deeds().get(index).copied();
         self.toggle_menu(kind);
         match kind {
+            Kind::Chosen => {
+                if let Some(deed) = deed {
+                    self.do_to_chosen(deed);
+                }
+            }
             Kind::Copied => self.copy_again(index),
+            #[cfg(feature = "screen")]
+            Kind::Tray => self.take_tray_row(index),
+            #[cfg(not(feature = "screen"))]
+            Kind::Tray => {}
             Kind::Computer => {
                 #[cfg(feature = "screen")]
                 match COMPUTER[index].1 {
@@ -177,12 +236,18 @@ impl Lemnis {
     pub fn update_menu(&mut self) -> Result<(), GlesError> {
         let (Some(place), Some(menu)) = (self.menu_place(), &self.ui.menu) else {
             self.ui.menu_drawn = None;
+            // However the menu went, what it was for is marked no longer.
+            if std::mem::take(&mut self.outlined) {
+                self.marks.clear();
+            }
             return Ok(());
         };
         let (title, about) = match menu.kind {
             Kind::Computer => ("Computer", "Apps close first"),
             Kind::Copied if self.clips.is_empty() => ("Copied", "Nothing was copied yet"),
             Kind::Copied => ("Copied", "Enter: copy it again   Right click: forget it"),
+            Kind::Chosen => ("Windows", "Those in the box"),
+            Kind::Tray => ("App", "Of a sign beside the clock"),
         };
         let rows: Vec<list::Row> = match menu.kind {
             Kind::Computer => COMPUTER
@@ -190,6 +255,12 @@ impl Lemnis {
                 .map(|(s, text)| list::Row { symbol: Some(s), text: (*text).into(), note: String::new() })
                 .collect(),
             Kind::Copied => self.clips.rows(menu.first, place.rows),
+            Kind::Chosen => self.deeds().into_iter().skip(menu.first)
+                .map(|d| list::Row { symbol: None, text: d.words().into(), note: String::new() })
+                .collect(),
+            Kind::Tray => (menu.first..self.menu_length(Kind::Tray))
+                .map(|i| list::Row { symbol: None, text: self.tray_text(i), note: String::new() })
+                .collect(),
         };
         let chosen = menu.chosen - menu.first;
         let is = Is { theme: self.theme, scale: self.scale(), place, rows, chosen };
@@ -211,6 +282,8 @@ impl Lemnis {
                 let text = match menu.kind {
                     Kind::Computer => COMPUTER[i].1.into(),
                     Kind::Copied => self.clips.rows(i, 1).remove(0).text,
+                    Kind::Chosen => self.deeds()[i].words().into(),
+                    Kind::Tray => self.tray_text(i),
                 };
                 json!({"text": text, "at": [x * UNIT, y * UNIT]})
             })

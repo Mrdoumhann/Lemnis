@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Notes
+Comment=Notes on the canvas
+Exec=lemnis-own notes
+Icon=text-x-generic
+Categories=Utility;
+Keywords=note;memo;list;not;
+OnlyShowIn=Lemnis;
+StartupWMClass=lemnis-notes

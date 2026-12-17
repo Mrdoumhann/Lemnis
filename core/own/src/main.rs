@@ -2,11 +2,15 @@
 //!
 //!   lemnis-own files [folder or file]
 //!   lemnis-own pictures [picture]
-//!   lemnis-own settings [look|screen|mouse|keyboard|sound|network|apps|keys]
+//!   lemnis-own settings [look|screen|mouse|keyboard|sound|network|apps|keys|canvas]
+//!   lemnis-own notes
+//!   lemnis-own note [id]
 
 mod editor;
 mod field;
 mod files;
+mod note_store;
+mod notes;
 mod portal;
 mod thumbs;
 mod page;
@@ -26,7 +30,9 @@ fn main() {
         Some("portal") => portal::run(),
         Some("choose") => window::run(|wake| Box::new(files::Files::choosing(wake, rest))),
         Some("pictures") => window::run(|wake| Box::new(pictures::Pictures::new(wake, rest))),
-        Some(other) => Err(format!("there is no {other:?} here: files, pictures, settings").into()),
+        Some("notes") => window::run(|_| Box::new(notes::List::new())),
+        Some("note") => window::run(|_| Box::new(notes::Sheet::new(rest))),
+        Some(other) => Err(format!("there is no {other:?} here: files, notes, pictures, settings").into()),
     };
     if let Err(e) = ended {
         eprintln!("lemnis-own: {e}");

@@ -6,6 +6,7 @@
 //!   show-all        everything in view
 //!   lock            as Super+L
 //!   theme [NAME]    the themes there are, or wear one of them
+//!   media SAY       as the keyboard's key: play, next, previous, stop
 
 use std::{
     ffi::OsStr,
@@ -69,6 +70,17 @@ fn answer(stream: UnixStream, state: &mut Lemnis) -> std::io::Result<()> {
             }
             _ => json!({"error": "fly X Y ZOOM"}),
         },
+        #[cfg(feature = "screen")]
+        ["media", say] => {
+            use crate::media::Say;
+            match [("play", Say::PlayPause), ("next", Say::Next), ("previous", Say::Previous), ("stop", Say::Stop)].iter().find(|(word, _)| *word == say) {
+                Some((_, say)) => {
+                    crate::media::say(*say);
+                    json!({"ok": true})
+                }
+                None => json!({"error": "media play|next|previous|stop"}),
+            }
+        }
         ["theme"] => json!(lemnis_settings::themes().iter().map(|t| t.name).collect::<Vec<_>>()),
         ["theme", ..] => match lemnis_settings::themes().into_iter().find(|t| t.name.eq_ignore_ascii_case(&words[1..].join(" "))) {
             Some(theme) => {

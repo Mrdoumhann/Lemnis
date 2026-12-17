@@ -1001,6 +1001,7 @@ dependencies = [
  "lemnis-words",
  "libc",
  "png",
+ "serde_json",
  "smithay-client-toolkit",
 ]
 

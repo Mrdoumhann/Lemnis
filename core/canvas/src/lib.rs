@@ -3,9 +3,11 @@
 //! or of GNOME. It does as the GNOME extension's lib/geometry.js, cluster.js
 //! and motion.js do; tests/golden.rs holds the two together.
 
+pub mod arrange;
 pub mod camera;
 pub mod motion;
 pub mod place;
+pub mod snap;
 
 pub use camera::{Camera, Point, Rect};
 pub use motion::Motion;

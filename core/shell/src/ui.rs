@@ -30,9 +30,9 @@ use crate::{
 
 };
 
-const LEFT: u32 = 0x110;
+pub(crate) const LEFT: u32 = 0x110;
 const RIGHT: u32 = 0x111;
-const MIDDLE: u32 = 0x112;
+pub(crate) const MIDDLE: u32 = 0x112;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Over {
@@ -85,8 +85,12 @@ impl Typed {
 #[derive(Default)]
 struct Shelf {
     searched: String,
-    /// Of all apps, in order.
+    /// Of all apps, in order; from as many as there are apps on, a folder.
     found: Vec<usize>,
+    /// Those in folders: each its name and its apps.
+    folders: Vec<(String, Vec<usize>)>,
+    /// The one that is open.
+    folder: Option<usize>,
     /// Of those found.
     chosen: usize,
     /// The first row in view.
@@ -97,6 +101,10 @@ struct Shelf {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Sign {
+    Perf,
+    /// An app's own, by its place among them.
+    #[cfg(feature = "screen")]
+    Tray(usize),
     Missed,
     #[cfg(feature = "screen")]
     Network,
@@ -130,6 +138,7 @@ struct DockIs {
 
 #[derive(PartialEq)]
 struct ShelfIs {
+    folder: Option<usize>,
     theme: &'static lemnis_pixels::Theme,
     scale: f64,
     place: shelf::Place,
@@ -372,6 +381,11 @@ impl Lemnis {
     /// Those beside the clock: what is known, and what there is to see.
     fn signs(&self) -> Vec<Sign> {
         let mut all = Vec::new();
+        #[cfg(feature = "screen")]
+        all.extend(self.tray_shown().into_iter().map(Sign::Tray));
+        if self.perf.now.is_some() {
+            all.push(Sign::Perf);
+        }
         if self.notices.missed() > 0 {
             all.push(Sign::Missed);
         }
@@ -391,7 +405,19 @@ impl Lemnis {
 
     /// How one looks, and what the dock says of it.
     fn sign_look(&self, sign: Sign) -> (dock::Sign, String) {
+        #[cfg_attr(not(feature = "screen"), allow(unused_mut))]
+        let mut picture = None;
         let (symbol, count, words) = match sign {
+            #[cfg(feature = "screen")]
+            Sign::Tray(i) => {
+                let item = self.tray_item(i);
+                picture = item.and_then(|i| i.icon.clone());
+                (symbol::BELL, 0, item.map_or_else(String::new, |i| i.title.clone()))
+            }
+            Sign::Perf => {
+                let (processor, memory) = self.perf.now.unwrap_or_default();
+                (symbol::BELL, 0, format!("Processor {processor}%, memory {memory}%"))
+            }
             Sign::Missed => match self.notices.missed() {
                 1 => (symbol::BELL, 1, "One notification missed".into()),
                 n => (symbol::BELL, n, format!("{n} notifications missed")),
@@ -414,11 +440,13 @@ impl Lemnis {
             #[cfg(feature = "screen")]
             Sign::Computer => (symbol::POWER, 0, "Lock, sleep, log out, shut down".into()),
         };
-        (dock::Sign { symbol, bright: sign == Sign::Missed, count }, words)
+        (dock::Sign { symbol, bright: sign == Sign::Missed, count, icon: picture, bars: self.perf.now.filter(|_| sign == Sign::Perf) }, words)
     }
 
     fn press_sign(&mut self, sign: Sign, button: u32) {
         match (sign, button) {
+            #[cfg(feature = "screen")]
+            (Sign::Tray(i), _) => self.press_tray(i, button),
             (Sign::Missed, LEFT) => self.toggle_missed(),
             (Sign::Missed, RIGHT) => self.forget_missed(),
             #[cfg(feature = "screen")]
@@ -533,15 +561,45 @@ impl Lemnis {
         self.refresh_pointer();
     }
 
+    /// The folders of apps as they were chosen, "name: id, id | name: id",
+    /// with those of them that are here.
+    fn folders(&self) -> Vec<(String, Vec<usize>)> {
+        self.settings.get("app-folders").split('|')
+            .filter_map(|folder| {
+                let (name, ids) = folder.rsplit_once(':')?;
+                let apps: Vec<usize> = ids.split(',')
+                    .filter_map(|id| self.ui.apps.iter().position(|a| a.entry.id == id.trim()))
+                    .collect();
+                (!apps.is_empty()).then(|| (name.trim().to_string(), apps))
+            })
+            .collect()
+    }
+
     fn search(&mut self, searched: String) {
-        let found = lemnis_apps::search(&self.ui.apps, &searched);
-        self.ui.shelf = Some(Shelf { searched, found, ..Default::default() });
+        let folders = self.folders();
+        let mut found = lemnis_apps::search(&self.ui.apps, &searched);
+        // All of them: the folders first, and what is in none.
+        if searched.is_empty() {
+            found.retain(|app| !folders.iter().any(|(_, inside)| inside.contains(app)));
+            let count = self.ui.apps.len();
+            found.splice(0..0, count..count + folders.len());
+        }
+        self.ui.shelf = Some(Shelf { searched, found, folders, ..Default::default() });
         self.dirty = true;
     }
 
     /// Open the one that is so many from the first found.
     fn open_found(&mut self, index: usize) {
         let app = self.ui.shelf.as_ref().and_then(|s| s.found.get(index).copied());
+        let count = self.ui.apps.len();
+        if let Some(folder) = app.and_then(|a| a.checked_sub(count)) {
+            let Some(shelf) = &mut self.ui.shelf else { return };
+            let Some((_, inside)) = shelf.folders.get(folder) else { return };
+            (shelf.found, shelf.folder) = (inside.clone(), Some(folder));
+            (shelf.chosen, shelf.row) = (0, 0);
+            self.dirty = true;
+            return;
+        }
         if let Some(app) = app {
             self.toggle_shelf();
             self.open_app(app);
@@ -579,7 +637,7 @@ impl Lemnis {
                 self.search(searched);
             }
             Typed::Clear => self.search(String::new()),
-            Typed::Leave if !searched.is_empty() => self.search(String::new()),
+            Typed::Leave if !searched.is_empty() || shelf.folder.is_some() => self.search(String::new()),
             Typed::Leave => self.toggle_shelf(),
             Typed::Open => {
                 let chosen = shelf.chosen;
@@ -708,7 +766,7 @@ impl Lemnis {
                     self.open_found(index);
                 } else if button == RIGHT {
                     let found = self.ui.shelf.as_ref().and_then(|s| s.found.get(index).copied());
-                    if let Some(app) = found {
+                    if let Some(app) = found.filter(|a| *a < self.ui.apps.len()) {
                         let id = self.ui.apps[app].entry.id.clone();
                         self.toggle_kept(&id);
                     }
@@ -822,7 +880,8 @@ impl Lemnis {
             scale: self.scale(),
             place,
             searched: shelf.searched.clone(),
-            shown: shelf.found.iter().skip(first).take(count).map(|a| (*a, is_kept(*a))).collect(),
+            shown: shelf.found.iter().skip(first).take(count).map(|a| (*a, *a < apps.len() && is_kept(*a))).collect(),
+            folder: shelf.folder,
             chosen: shelf.chosen,
             row: shelf.row,
             scan: self.ui.scan,
@@ -830,17 +889,30 @@ impl Lemnis {
         if self.ui.shelf_drawn.as_ref().is_some_and(|(was, _)| *was == is) {
             return Ok(());
         }
-        let cards: Vec<shelf::Card> = is.shown.iter().map(|(app, kept)| shelf::Card {
-            name: &apps[*app].entry.name,
-            icon: apps[*app].icon_for(self.theme.smooth()),
-            colour: apps[*app].colour,
-            kept: *kept,
+        let folder_icon = match self.theme.smooth() {
+            true => icon::draw_smooth(icon::Kind::Files),
+            false => icon::draw(icon::Kind::Files),
+        };
+        let cards: Vec<shelf::Card> = is.shown.iter().map(|(app, kept)| match apps.get(*app) {
+            Some(a) => shelf::Card { name: &a.entry.name, icon: a.icon_for(self.theme.smooth()), colour: a.colour, kept: *kept },
+            None => shelf::Card {
+                name: shelf.folders.get(*app - apps.len()).map_or("", |f| &f.0),
+                icon: &folder_icon,
+                colour: self.theme.accent,
+                kept: false,
+            },
         }).collect();
-        let about = match shelf.found.get(shelf.chosen).map(|a| (&apps[*a].entry, is_kept(*a))) {
+        let chosen = shelf.found.get(shelf.chosen).copied();
+        let of_folder = chosen.and_then(|a| shelf.folders.get(a.checked_sub(apps.len())?));
+        let about = match chosen.filter(|a| *a < apps.len()).map(|a| (&apps[a].entry, is_kept(a))) {
             Some((e, kept)) => {
                 let what = if e.about.is_empty() { e.name.clone() } else { format!("{} — {}", e.name, e.about) };
                 let dock = if kept { "out of the dock" } else { "keep in the dock" };
                 format!("{what} · right click: {dock}")
+            }
+            None if of_folder.is_some() => {
+                let (name, inside) = of_folder.expect("there is one");
+                format!("{name} — a folder of {} apps", inside.len())
             }
             None if self.ui.scan == 0 => "Looking for apps…".into(),
             None => "No app by that name".into(),
@@ -859,6 +931,11 @@ impl Lemnis {
         )?;
         self.ui.shelf_drawn = Some((is, drawn));
         Ok(())
+    }
+
+    /// The id of the app a window calls itself after.
+    pub fn app_of_window(&self, name: &str) -> Option<String> {
+        lemnis_apps::of_window(&self.ui.apps, name).map(|i| self.ui.apps[i].entry.id.clone())
     }
 
     // ---- for those who ask ----------------------------------------------
@@ -889,7 +966,11 @@ impl Lemnis {
         let cards: Vec<Value> = shown.enumerate()
             .map(|(i, app)| {
                 let (x, y) = place.middle(i);
-                json!({"id": self.ui.apps[*app].entry.id, "at": [x * UNIT, y * UNIT]})
+                let id = match self.ui.apps.get(*app) {
+                    Some(a) => a.entry.id.clone(),
+                    None => format!("folder:{}", shelf.folders.get(*app - self.ui.apps.len()).map_or("", |f| &f.0)),
+                };
+                json!({"id": id, "at": [x * UNIT, y * UNIT]})
             })
             .collect();
         json!({"searched": shelf.searched, "found": shelf.found.len(), "chosen": shelf.chosen, "cards": cards})

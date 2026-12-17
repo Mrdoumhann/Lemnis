@@ -1,7 +1,7 @@
 //! The shelf of all apps, each in a box of its own as a cartridge, and what is
 //! searched for.
 
-use crate::{dock, font, icon, mix, symbol, theme::Style, theme::CHOSEN, Colour, Image, Sheet, Theme};
+use crate::{font, icon, mix, symbol, dock, theme::Tone, Colour, Image, Sheet, Theme};
 
 const CARD: (i32, i32) = (62, 58);
 const STEP: (i32, i32) = (71, 68);
@@ -12,7 +12,6 @@ const SIDE: i32 = 14;
 const ARROWS: i32 = 20;
 const COLUMNS: i32 = 10;
 const ROWS: i32 = 5;
-const GREEN: Colour = 0x1c7a3c;
 
 /// Where the shelf is, in Lemnis pixels of the screen.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -124,39 +123,42 @@ pub fn colour(id: &str, icon: &Image) -> Colour {
 pub fn draw(theme: &Theme, place: &Place, look: &Look) -> Sheet {
     let mut sheet = Sheet::new(theme, place.width, place.height);
     let (w, h) = (place.width, place.height);
-    let dark = !theme.light || theme.style == Style::Classic;
-    let (back, lines) = if dark { (0x16161f, 0x24243a) } else { (0xfbfafc, 0xe2dee9) };
+    let dark = theme.dark();
+    let (back, lines) = (theme.tone(Tone::ShelfBack), theme.tone(Tone::ShelfGrid));
+    let head = theme.tone(Tone::CardHead);
+    let above = if dark || theme.is_set(Tone::ShelfGrid) { lines } else { 0x24243a };
 
     // ---- the paper it is on ----
     let image = &mut sheet.image;
-    image.fill(0, 0, w, h, dock::BLACK);
+    image.fill(0, 0, w, h, head);
     image.fill(1, TOP, w - 2, h - TOP - BOTTOM, back);
     for x in (10..w - 1).step_by(20) {
         image.fill(x, TOP, 1, h - TOP - BOTTOM, lines);
-        image.fill(x, 1, 1, TOP - 1, 0x24243a);
+        image.fill(x, 1, 1, TOP - 1, above);
     }
     for y in (TOP + 10..h - BOTTOM).step_by(20) {
         image.fill(1, y, w - 2, 1, lines);
     }
-    dock::strip(image, 1, h - BOTTOM, w - 2, BOTTOM - 1, 60.min(w / 4));
+    dock::strip(image, (1, h - BOTTOM, w - 2, BOTTOM - 1), 60.min(w / 4), theme.tone(Tone::Band), head);
+    let (tab, search) = (theme.tone(Tone::Tab), theme.tone(Tone::Search));
 
     // ---- the tabs above ----
     let many = if look.searched.is_empty() { "All apps".into() } else { format!("{} found", look.count) };
     let wide = font::width(&many).max(44);
-    image.lean(12, 3, wide + 20, 14, theme.accent);
+    image.lean(12, 3, wide + 20, 14, tab);
     for i in 0..3 {
-        image.lean(12 + wide + 24 + i * 6, 3, 4 - i, 14, theme.accent);
+        image.lean(12 + wide + 24 + i * 6, 3, 4 - i, 14, tab);
     }
     let field = 150.min(w / 2 - 30);
     let x = w - 14 - field;
-    image.lean(x, 3, field, 14, GREEN);
+    image.lean(x, 3, field, 14, search);
     for i in 0..3 {
-        image.lean(x - 20 + i * 6, 3, 2 + i, 14, GREEN);
+        image.lean(x - 20 + i * 6, 3, 2 + i, 14, search);
     }
     symbol::draw(image, symbol::SEARCH, x + 12, 5, 0xffffff);
     sheet.write(&many, 22, 7, wide + 2, false, theme.on);
     if look.searched.is_empty() {
-        sheet.write("Type to search", x + 27, 7, field - 34, false, 0xb9e0c5);
+        sheet.write("Type to search", x + 27, 7, field - 34, false, theme.tone(Tone::SearchHint));
     } else {
         // The end of it, where one writes.
         let mut shown = look.searched;
@@ -175,16 +177,17 @@ pub fn draw(theme: &Theme, place: &Place, look: &Look) -> Sheet {
     for (index, card) in look.cards.iter().take(place.columns * place.rows).enumerate() {
         let ((x, y), (cw, ch)) = (place.card(index), CARD);
         let image = &mut sheet.image;
-        image.fill(x, y, cw, ch, dock::BLACK);
+        let name = theme.tone(Tone::BoxText);
+        image.fill(x, y, cw, ch, head);
         image.fill(x + 1, y + 9, cw - 2, ch - 22, card.colour);
         image.fill(x + 1, y + 1, 3, 8, theme.accent);
         if card.kept {
-            symbol::draw(image, symbol::PIN, x + 7, y + 1, 0xf5f2fb);
+            symbol::draw(image, symbol::PIN, x + 7, y + 1, name);
         }
         for i in 0..3 {
             image.lean(x + cw - 17 + i * 4, y + 2, 2, 5, 0x6a677a);
         }
-        let shade = mix(card.colour, dock::BLACK, 0.45);
+        let shade = mix(card.colour, head, 0.45);
         if image.smooth {
             image.gradient((x + 1, y + ch - 25, cw - 2, 12), shade, 0.0, 0.75, false);
         }
@@ -198,18 +201,18 @@ pub fn draw(theme: &Theme, place: &Place, look: &Look) -> Sheet {
         }
         image.put(card.icon, x + (cw - icon::SIZE) / 2, y + 11);
         if look.chosen == Some(index) {
-            image.handles(x - 2, y - 2, cw + 4, ch + 4, CHOSEN);
+            image.handles(x - 2, y - 2, cw + 4, ch + 4, theme.tone(Tone::Chosen));
         }
-        sheet.write(card.name, x + 3, y + ch - 10, cw - 6, true, 0xf5f2fb);
+        sheet.write(card.name, x + 3, y + ch - 10, cw - 6, true, name);
     }
-    let pink = if dark { 0xc0568c } else { 0xf3a3cc };
+    let pink = theme.tone(Tone::Arrow);
     if look.above {
         symbol::draw_large(&mut sheet.image, symbol::UP, w - 20, TOP + 8, 2, pink);
     }
     if look.below {
         symbol::draw_large(&mut sheet.image, symbol::DOWN, w - 20, h - BOTTOM - 20, 2, pink);
     }
-    sheet.write(look.about, 30, h - BOTTOM + 4, w - 60, true, 0xffffff);
+    sheet.write(look.about, 30, h - BOTTOM + 4, w - 60, true, theme.tone(Tone::FootText));
     sheet.image.round_all(theme);
     sheet
 }
@@ -223,7 +226,7 @@ mod tests {
     fn at_any_size() {
         let icon = icon::draw(icon::Kind::Any);
         let cards = vec![Card { name: "İş — 夜", icon: &icon, colour: 0x3f8fd8, kept: true }; 40];
-        for theme in &THEMES {
+        for theme in THEMES.iter() {
             for room in [(800, 400), (2560, 663), (200, 120), (60, 40)] {
                 let place = Place::new(room);
                 let look = Look {
