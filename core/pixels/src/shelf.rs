@@ -185,7 +185,11 @@ pub fn draw(theme: &Theme, place: &Place, look: &Look) -> Sheet {
             image.lean(x + cw - 17 + i * 4, y + 2, 2, 5, 0x6a677a);
         }
         let shade = mix(card.colour, dock::BLACK, 0.45);
-        for dx in 1..cw - 1 {
+        if image.smooth {
+            image.gradient((x + 1, y + ch - 25, cw - 2, 12), shade, 0.0, 0.75, false);
+        }
+        let dithered = !image.smooth;
+        for dx in (1..cw - 1).filter(|_| dithered) {
             for dy in 0..12 {
                 if Image::dotted(dx, dy, dy as f32 / 16.0) {
                     image.fill(x + dx, y + ch - 25 + dy, 1, 1, shade);
@@ -206,6 +210,7 @@ pub fn draw(theme: &Theme, place: &Place, look: &Look) -> Sheet {
         symbol::draw_large(&mut sheet.image, symbol::DOWN, w - 20, h - BOTTOM - 20, 2, pink);
     }
     sheet.write(look.about, 30, h - BOTTOM + 4, w - 60, true, 0xffffff);
+    sheet.image.round_all(theme);
     sheet
 }
 

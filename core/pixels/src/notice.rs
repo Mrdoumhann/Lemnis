@@ -185,6 +185,7 @@ pub fn draw(theme: &Theme, place: &Place, look: &Look) -> Sheet {
         sheet.image.fill(x + 1, y + 1, w - 2, h - 2, ground);
         sheet.write(words, x + 4, y + 4, w - 8, true, ink);
     }
+    sheet.image.round_all(theme);
     sheet
 }
 
@@ -212,6 +213,7 @@ pub fn level(theme: &Theme, sign: Symbol, value: Option<f32>, off: bool, words: 
         image.fill(26 + i * 6, 8, 4, 9, if i < on { lit } else { 0x2c2b3a });
     }
     sheet.write(words, 147, 9, 27, true, 0xffffff);
+    sheet.image.round_all(theme);
     sheet
 }
 

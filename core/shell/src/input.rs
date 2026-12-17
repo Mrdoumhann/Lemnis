@@ -520,7 +520,7 @@ impl Lemnis {
             Action::Shelf if self.asking() => {}
             Action::Shelf => self.toggle_shelf(),
             Action::Typed(typed) => self.type_in_shelf(typed),
-            Action::Theme => self.wear(self.theme.next()),
+            Action::Theme => self.wear(lemnis_settings::next_theme(self.theme)),
             Action::ShowAll => self.show_all(),
             Action::Full => match self.focused.clone() {
                 Some(window) => self.centre(&window),

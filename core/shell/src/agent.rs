@@ -55,7 +55,7 @@ struct Job {
 
 #[derive(PartialEq)]
 struct Is {
-    theme: &'static str,
+    theme: &'static lemnis_pixels::Theme,
     scale: f64,
     at: (i32, i32),
     typed: usize,
@@ -157,7 +157,7 @@ impl Lemnis {
         let Some(asked) = &mut self.asked else { return Ok(()) };
         let middle = |whole: f64, size: i32| ((whole / UNIT as f64) as i32 - size) / 2;
         let is = Is {
-            theme: self.theme.name,
+            theme: self.theme,
             scale,
             at: (middle(area.width, ask::SIZE.0), middle(area.height, ask::SIZE.1)),
             typed: asked.secret.letters(),
@@ -168,9 +168,9 @@ impl Lemnis {
             return Ok(());
         }
         let lines = lines(&asked.wanted, (ask::LINE / 6) as usize);
-        let sheet = ask::draw(self.theme, &ask::Look {
+        let sheet = lemnis_pixels::at_density(UNIT as f64 * scale, || ask::draw(self.theme, &ask::Look {
             wanted: &lines, user: &asked.user, typed: is.typed, checking: is.checking, wrong: &is.wrong,
-        });
+        }));
         let drawn = Drawn::new(&sheet, is.at, scale, &mut self.scene.words, self.backend.renderer())?;
         asked.drawn = Some((is, drawn));
         Ok(())

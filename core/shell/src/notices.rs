@@ -72,7 +72,7 @@ struct Card {
 
 #[derive(PartialEq)]
 struct Is {
-    theme: &'static str,
+    theme: &'static lemnis_pixels::Theme,
     scale: f64,
     scan: usize,
     cards: Vec<(Notice, Place, Option<Spot>)>,
@@ -90,8 +90,8 @@ pub struct Notices {
     last: u32,
     level: Option<(Level, Instant)>,
     ticking: bool,
-    unknown: Option<Image>,
-    own: Option<Image>,
+    unknown: Option<[Image; 2]>,
+    own: Option<[Image; 2]>,
     drawn: Option<(Is, Vec<Drawn>)>,
 }
 
@@ -166,7 +166,7 @@ impl Lemnis {
         }
         #[cfg(feature = "screen")]
         if let Some(bus) = &self.bus {
-            bus.closed(id, why as u32);
+            crate::bus::closed(bus, id, why as u32);
         }
         #[cfg(not(feature = "screen"))]
         let _ = why;
@@ -304,7 +304,7 @@ impl Lemnis {
             };
             #[cfg(feature = "screen")]
             if let (Some(key), Some(bus)) = (key, &self.bus) {
-                bus.chosen(id, key);
+                crate::bus::chosen(bus, id, key);
             }
             #[cfg(not(feature = "screen"))]
             let _ = key;
@@ -335,7 +335,7 @@ impl Lemnis {
         };
         let cards = &self.notices.cards;
         let is = Is {
-            theme: self.theme.name,
+            theme: self.theme,
             scale: self.scale(),
             scan: self.ui.scan,
             cards: shown.iter().map(|(i, place)| {
@@ -348,18 +348,19 @@ impl Lemnis {
         if self.notices.drawn.as_ref().is_some_and(|(was, _)| *was == is) {
             return Ok(());
         }
-        let unknown = self.notices.unknown.get_or_insert_with(|| icon::draw(icon::Kind::Any));
-        let own = self.notices.own.get_or_insert_with(|| icon::draw(icon::Kind::Images));
+        let smooth = self.theme.smooth() as usize;
+        let unknown = &self.notices.unknown.get_or_insert_with(|| icon::both(icon::Kind::Any))[smooth];
+        let own = &self.notices.own.get_or_insert_with(|| icon::both(icon::Kind::Images))[smooth];
         let mut sheets = Vec::new();
         for ((i, place), (notice, _, hover)) in shown.iter().zip(&is.cards) {
             let words: Vec<&str> = notice.buttons.iter().map(|(_, words)| words.as_str()).collect();
             let app = self.ui.app_named(&notice.names);
             let picture = match app {
-                Some(app) => &app.icon,
-                None if notice.file.is_some() => &*own,
-                None => &*unknown,
+                Some(app) => app.icon_for(smooth == 1),
+                None if notice.file.is_some() => own,
+                None => unknown,
             };
-            let sheet = notice::draw(self.theme, place, &notice::Look {
+            let sheet = lemnis_pixels::at_density(UNIT as f64 * is.scale, || notice::draw(self.theme, place, &notice::Look {
                 app: app.map_or(&notice.app, |a| &a.entry.name),
                 title: &notice.title,
                 lines: &self.notices.cards[*i].lines,
@@ -367,7 +368,7 @@ impl Lemnis {
                 icon: picture,
                 urgent: notice.urgent,
                 hover: *hover,
-            });
+            }));
             sheets.push((sheet, (place.x, place.y)));
         }
         if let Some((level, at)) = &is.level {
@@ -380,7 +381,8 @@ impl Lemnis {
                 true => (None, format!("Microphone {}", if level.off { "off" } else { "on" })),
                 false => (Some(level.value), format!("{:.0}%", level.value * 100.0)),
             };
-            sheets.push((notice::level(self.theme, sign, value, level.off, &words), *at));
+            let density = UNIT as f64 * is.scale;
+            sheets.push((lemnis_pixels::at_density(density, || notice::level(self.theme, sign, value, level.off, &words)), *at));
         }
         let mut drawn = Vec::new();
         for (sheet, at) in &sheets {

@@ -1,0 +1,10 @@
+[Unit]
+Description=The Open and Save windows of Lemnis, and "Show in folder", for other apps
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.impl.portal.desktop.lemnis
+ExecStart=/usr/bin/lemnis-own portal
+Restart=on-failure

@@ -422,6 +422,21 @@ impl DataDeviceHandler for Lemnis {
     }
 }
 
+impl smithay::wayland::selection::ext_data_control::DataControlHandler for Lemnis {
+    fn data_control_state(&self) -> &smithay::wayland::selection::ext_data_control::DataControlState {
+        &self.protocols.control
+    }
+}
+
+impl smithay::wayland::selection::wlr_data_control::DataControlHandler for Lemnis {
+    fn data_control_state(&self) -> &smithay::wayland::selection::wlr_data_control::DataControlState {
+        &self.protocols.control_wlr
+    }
+}
+
+smithay::delegate_ext_data_control!(Lemnis);
+smithay::delegate_data_control!(Lemnis);
+
 impl PrimarySelectionHandler for Lemnis {
     fn primary_selection_state(&self) -> &PrimarySelectionState {
         &self.protocols.primary

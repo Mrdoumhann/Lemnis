@@ -9,7 +9,6 @@ use std::{
 
 use lemnis_pixels::{Image, Theme, UNIT};
 use lemnis_settings::{Settings, Watch};
-use lemnis_words::Words;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState},
     data_device_manager::{
@@ -83,6 +82,7 @@ pub enum Key {
     End,
     F2,
     F5,
+    F9,
 }
 
 impl Key {
@@ -103,6 +103,7 @@ impl Key {
             Keysym::End => Self::End,
             Keysym::F2 => Self::F2,
             Keysym::F5 => Self::F5,
+            Keysym::F9 => Self::F9,
             sym => Self::Letter(sym.key_char().filter(|c| !c.is_control())?),
         })
     }
@@ -120,6 +121,9 @@ pub enum Button {
     Left,
     Middle,
     Right,
+    /// The mouse's own back and forward.
+    Back,
+    Forward,
 }
 
 /// A press on a part of the page.
@@ -145,6 +149,8 @@ pub enum Want {
     Paste,
     /// The mouse takes it along, to any window: it looks like this.
     Drag(Given, Image),
+    /// The window is done.
+    Close,
 }
 
 enum Heard {
@@ -156,6 +162,13 @@ enum Heard {
 /// For threads: what they found is there to be taken.
 #[derive(Clone)]
 pub struct Wake(Sender<Heard>);
+
+#[cfg(test)]
+impl Wake {
+    pub fn for_test() -> Self {
+        Self(channel::channel().0)
+    }
+}
 
 impl Wake {
     pub fn wake(&self) {
@@ -233,7 +246,6 @@ struct Host {
     /// Of 120.
     scale: u32,
     theme: &'static Theme,
-    words: Words,
     title: String,
     hover: Option<(f64, f64)>,
     /// What can be pressed on the page as it was drawn last.
@@ -248,7 +260,7 @@ struct Host {
 }
 
 fn theme() -> &'static Theme {
-    Theme::named(&Settings::read().get("theme")).unwrap_or(&lemnis_pixels::theme::THEMES[0])
+    lemnis_settings::theme(&Settings::read().get("theme"))
 }
 
 pub fn run(make: impl FnOnce(Wake) -> Box<dyn App>) -> Result<(), Box<dyn std::error::Error>> {
@@ -288,7 +300,8 @@ pub fn run(make: impl FnOnce(Wake) -> Box<dyn App>) -> Result<(), Box<dyn std::e
     if let Some(time) = app.every() {
         handle.insert_source(Timer::from_duration(time), move |_, _, host: &mut Host| {
             host.dirty |= host.app.heard();
-            TimeoutAction::ToDuration(time)
+            // It may want to be asked sooner, or later, than before.
+            TimeoutAction::ToDuration(host.app.every().unwrap_or(time))
         })?;
     }
 
@@ -332,7 +345,6 @@ pub fn run(make: impl FnOnce(Wake) -> Box<dyn App>) -> Result<(), Box<dyn std::e
         size,
         scale: 120,
         theme: theme(),
-        words: Words::default(),
         hover: None,
         spots: Vec::new(),
         armed: None,
@@ -366,9 +378,10 @@ impl Host {
         let (wide, high) = self.size;
         let unit = |v: u32| (v as i32 + UNIT - 1) / UNIT;
         let scale = self.scale as f64 / 120.0;
-        let mut page = Page::new(self.theme, unit(wide), unit(high), self.at());
-        page.unit = UNIT as f64 * scale;
-        self.app.draw(&mut page);
+        let density = UNIT as f64 * scale;
+        let mut page = lemnis_pixels::at_density(density, || Page::new(self.theme, unit(wide), unit(high), self.at()));
+        page.unit = density;
+        lemnis_pixels::at_density(density, || self.app.draw(&mut page));
         let title = self.app.title();
         if title != self.title {
             self.window.set_title(title.clone());
@@ -381,7 +394,7 @@ impl Host {
             eprintln!("there is no memory for a picture");
             return;
         };
-        page.put_on(canvas, (width, height), &mut self.words);
+        crate::page::WORDS.with(|words| page.put_on(canvas, (width, height), &mut words.borrow_mut()));
         self.spots = page.spots;
         let surface = self.window.wl_surface();
         if let Some(viewport) = &self.viewport {
@@ -403,6 +416,10 @@ impl Host {
     }
 
     fn give(&mut self, want: Want, qh: &QueueHandle<Self>) {
+        if matches!(want, Want::Close) {
+            self.done = true;
+            return;
+        }
         let (Some(copying), Some(device)) = (&self.copying, &self.device) else { return };
         let kinds = |given: &Given| given.iter().map(|(kind, _)| *kind).collect::<Vec<_>>();
         match want {
@@ -411,6 +428,7 @@ impl Host {
                 source.set_selection(device, self.serial);
                 self.copied = Some((source, Arc::new(given)));
             }
+            Want::Close => {}
             Want::Paste => {
                 let Some(offer) = device.data().selection_offer() else { return };
                 let Some(kind) = self.best(|all| offer.with_mime_types(all)) else { return };
@@ -501,6 +519,8 @@ impl PointerHandler for Host {
                         0x110 => Button::Left,
                         0x111 => Button::Right,
                         0x112 => Button::Middle,
+                        0x113 => Button::Back,
+                        0x114 => Button::Forward,
                         _ => continue,
                     };
                     let Some((area, spot)) = self.under() else { continue };

@@ -1,7 +1,7 @@
 //! What the user chose, made so: at the start, and whenever the file with it
 //! changes.
 
-use lemnis_pixels::{theme::THEMES, Theme};
+use lemnis_pixels::Theme;
 use lemnis_settings::{Settings, Watch};
 use smithay::{
     input::keyboard::XkbConfig,
@@ -14,11 +14,7 @@ use crate::{input::Modifier, state::Lemnis};
 pub use lemnis_settings::keep;
 
 pub fn theme(settings: &Settings) -> &'static Theme {
-    let name = settings.get("theme");
-    Theme::named(&name).unwrap_or_else(|| {
-        tracing::warn!("there is no theme {name:?}");
-        &THEMES[0]
-    })
+    lemnis_settings::theme(&settings.get("theme"))
 }
 
 /// LEMNIS_SCALE comes before what was chosen.
@@ -52,6 +48,9 @@ pub fn listen(state: &mut Lemnis) -> Result<(), Box<dyn std::error::Error>> {
         let before = std::mem::replace(&mut state.settings, Settings::read());
         if before != state.settings {
             state.settle(Some(before));
+        } else if theme(&state.settings) != state.theme {
+            // One of the user's own themes, changed in its file.
+            state.put_on(theme(&state.settings));
         }
         Ok(PostAction::Continue)
     })?;
@@ -66,7 +65,7 @@ impl Lemnis {
             before.as_ref().map_or(true, |b| names.iter().any(|n| b.chosen(n) != now.chosen(n)))
         };
         let windowed = self.backend.windowed();
-        if other(&["theme"]) && theme(&now).name != self.theme.name {
+        if theme(&now) != self.theme {
             self.put_on(theme(&now));
         }
         if before.is_some() && other(&["dock"]) {

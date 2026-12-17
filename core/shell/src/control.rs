@@ -16,7 +16,6 @@ use std::{
 };
 
 use lemnis_canvas::{camera::{MAX_ZOOM, MIN_ZOOM}, Camera};
-use lemnis_pixels::{theme::THEMES, Theme};
 use serde_json::{json, Value};
 use smithay::{
     reexports::calloop::{generic::Generic, Interest, LoopHandle, Mode, PostAction},
@@ -70,8 +69,8 @@ fn answer(stream: UnixStream, state: &mut Lemnis) -> std::io::Result<()> {
             }
             _ => json!({"error": "fly X Y ZOOM"}),
         },
-        ["theme"] => json!(THEMES.iter().map(|t| t.name).collect::<Vec<_>>()),
-        ["theme", ..] => match Theme::named(&words[1..].join(" ")) {
+        ["theme"] => json!(lemnis_settings::themes().iter().map(|t| t.name).collect::<Vec<_>>()),
+        ["theme", ..] => match lemnis_settings::themes().into_iter().find(|t| t.name.eq_ignore_ascii_case(&words[1..].join(" "))) {
             Some(theme) => {
                 state.wear(theme);
                 json!({"ok": true})

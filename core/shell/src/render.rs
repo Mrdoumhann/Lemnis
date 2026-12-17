@@ -4,7 +4,7 @@
 use std::{collections::HashMap, sync::Mutex};
 
 use lemnis_canvas::camera::grid_spacing;
-use lemnis_pixels::{mix, theme::{Ground, Mark}, Colour, UNIT};
+use lemnis_pixels::{mix, theme::{Edges, Ground, Mark}, Colour, UNIT};
 use lemnis_words::Words;
 use smithay::{
     backend::allocator::Fourcc,
@@ -18,7 +18,7 @@ use smithay::{
             AsRenderElements, Id, Kind,
         },
         gles::{
-            element::PixelShaderElement, GlesError, GlesRenderer, GlesTexProgram, Uniform,
+            element::PixelShaderElement, GlesError, GlesPixelProgram, GlesRenderer, GlesTexProgram, Uniform,
             UniformName, UniformType,
         },
         Color32F,
@@ -32,6 +32,7 @@ use smithay::{
 use crate::{
     bar::{self, Bar, Look, Part},
     picture::{self, Crisp},
+    round::{self, Cut, Ring},
     state::{Lemnis, Placed},
 
 };
@@ -44,6 +45,8 @@ smithay::backend::renderer::element::render_elements! {
     Pointer=WaylandSurfaceRenderElement<GlesRenderer>,
     Shape=PixelShaderElement,
     Named=MemoryRenderBufferRenderElement<GlesRenderer>,
+    Cut=Cut,
+    Ring=Ring,
 }
 
 /// Marks on whole screen pixels, counted from the element's top left.
@@ -58,6 +61,10 @@ uniform float spacing;
 uniform float mark;
 uniform float pattern;
 uniform vec3 ground;
+uniform vec3 ground2;
+uniform float blend;
+// 1: a picture is behind, only the marks are drawn.
+uniform float see;
 uniform vec3 ink;
 
 // How far the pixel is past the mark nearest to it; below 0 before it.
@@ -67,22 +74,41 @@ vec2 past(vec2 p) {
 }
 
 void main() {
-    vec2 d = past(floor(v_coords * pixels));
+    vec2 p = floor(v_coords * pixels);
+    vec2 d = past(p);
     vec2 on = step(0.0, d) * step(d, vec2(mark - 1.0));
     vec2 around = step(-mark, d) * step(d, vec2(2.0 * mark - 1.0));
     float shown = 0.0;
-    if (pattern > 2.5) shown = max(on.x, on.y);
+    if (pattern > 4.5) {
+        float along = mod(p.x + p.y + offset.x + offset.y, spacing);
+        shown = step(along, mark - 1.0);
+    } else if (pattern > 3.5) {
+        vec2 cell = floor((p + offset) / spacing + 0.5);
+        shown = mod(cell.x + cell.y, 2.0) * 0.5;
+    }
+    else if (pattern > 2.5) shown = max(on.x, on.y);
     else if (pattern > 1.5) shown = max(on.x * around.y, on.y * around.x);
     else if (pattern > 0.5) shown = on.x * on.y;
-    gl_FragColor = vec4(mix(ground, ink, shown), 1.0) * alpha;
+    float t = 0.0;
+    if (blend > 2.5) t = (v_coords.x + v_coords.y) / 2.0;
+    else if (blend > 1.5) t = v_coords.x;
+    else if (blend > 0.5) t = v_coords.y;
+    vec3 back = mix(ground, ground2, t);
+    vec4 colour = see > 0.5 ? vec4(ink, 1.0) * min(shown * 2.0, 1.0) : vec4(mix(back, ink, shown), 1.0);
+    gl_FragColor = colour * alpha;
 }
 "#;
 
 pub struct Scene {
     damage: OutputDamageTracker,
     grid: PixelShaderElement,
-    grid_is: Option<([f32; 6], &'static str)>,
+    grid_is: Option<([f32; 6], &'static lemnis_pixels::Theme, bool)>,
+    /// The canvas without its marks: around a picture that does not fill it.
+    back: PixelShaderElement,
     pub crisp: GlesTexProgram,
+    /// For windows with round corners, and their lines.
+    cut: GlesTexProgram,
+    ring: GlesPixelProgram,
     pub words: Words,
     /// Of the mark around the window in use.
     marks: [Id; 8],
@@ -98,13 +124,17 @@ impl Scene {
         let colour = |name| UniformName::new(name, UniformType::_3f);
         let grid = renderer.compile_custom_pixel_shader(GRID, &[
             pair("pixels"), pair("offset"), float("spacing"), float("mark"), float("pattern"),
-            colour("ground"), colour("ink"),
+            colour("ground"), colour("ground2"), float("blend"), float("see"), colour("ink"),
         ])?;
+        let (cut, ring) = round::programs(renderer)?;
         Ok(Self {
+            cut,
+            ring,
             damage: OutputDamageTracker::from_output(output),
             grid: PixelShaderElement::new(
-                grid, Rectangle::default(), None, 1.0, vec![], Kind::Unspecified,
+                grid.clone(), Rectangle::default(), None, 1.0, vec![], Kind::Unspecified,
             ),
+            back: PixelShaderElement::new(grid, Rectangle::default(), None, 1.0, vec![], Kind::Unspecified),
             grid_is: None,
             crisp: picture::program(renderer)?,
             words: Words::default(),
@@ -151,6 +181,8 @@ struct Frame {
     bar: Rectangle<i32, Physical>,
     /// How thick the line is.
     edge: i32,
+    /// Of the window's corners below, on the screen; none for square ones.
+    round: f64,
 }
 
 impl Frame {
@@ -171,7 +203,7 @@ impl Frame {
             (window.loc.x - edge, top).into(),
             (window.size.w + 2 * edge + over, window.loc.y - top).into(),
         );
-        Self { window, bar, edge }
+        Self { window, bar, edge, round: 0.0 }
     }
 
     fn bottom(&self) -> i32 {
@@ -182,10 +214,13 @@ impl Frame {
     fn lines(&self) -> [Rectangle<i32, Physical>; 3] {
         let (w, b) = (self.window, self.bar);
         let right = w.loc.x + w.size.w;
+        // Round corners have lines of their own.
+        let r = self.round.ceil() as i32;
+        let (start, end) = if r > 0 { (w.loc.x + r, right - r) } else { (b.loc.x, b.loc.x + b.size.w) };
         [
-            area(b.loc.x, w.loc.y, w.loc.x, self.bottom()),
-            area(right, w.loc.y, b.loc.x + b.size.w, self.bottom()),
-            area(b.loc.x, self.bottom(), b.loc.x + b.size.w, self.bottom() + self.edge),
+            area(b.loc.x, w.loc.y, w.loc.x, self.bottom() - r),
+            area(right, w.loc.y, b.loc.x + b.size.w, self.bottom() - r),
+            area(start, self.bottom(), end, self.bottom() + self.edge),
         ]
     }
 
@@ -251,6 +286,8 @@ struct View<'a> {
     scale: Scale<f64>,
     theme: &'a lemnis_pixels::Theme,
     crisp: &'a GlesTexProgram,
+    cut: &'a GlesTexProgram,
+    ring: &'a GlesPixelProgram,
 }
 
 impl View<'_> {
@@ -270,25 +307,45 @@ impl View<'_> {
             origin.y as f64 - self.camera.1,
         ));
         let corner: Point<i32, Physical> = corner.to_physical(scale).to_i32_round();
-        let frame = Frame::of(p, at, self.camera, scale.x, zoom);
+        let mut frame = Frame::of(p, at, self.camera, scale.x, zoom);
+        // Round below as the bar is above, in themes with round corners.
+        let round = self.theme.edges == Edges::Round && p.bar_height() > 0 && !p.fullscreen;
+        if round {
+            let outer = self.theme.radius(bar::HEIGHT / UNIT) * UNIT as f64 * scale.x * zoom;
+            frame.round = (outer - frame.edge as f64).max(0.0);
+        }
         above(&frame, elements);
         let parts: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
             p.window.render_elements(renderer, corner, scale, 1.0);
+        let own = p.window.toplevel().map(|t| Id::from_wayland_resource(t.wl_surface()));
         // Away from the camera's corner, by the zoom.
         elements.extend(parts.into_iter().map(|e| {
-            Element::Window(RescaleRenderElement::from_element(e, Point::default(), zoom))
+            let whole = Some(smithay::backend::renderer::element::Element::id(&e)) == own.as_ref();
+            let e = RescaleRenderElement::from_element(e, Point::default(), zoom);
+            match whole && frame.round > 0.0 {
+                true => Element::Cut(Cut::new(e, frame.window, frame.round, self.cut.clone())),
+                false => Element::Window(e),
+            }
         }));
         if let Some(bar) = p.bar.as_ref().filter(|_| p.bar_height() > 0) {
             if let Some((title, x)) = &bar.title {
                 let x = frame.bar.loc.x + (*x as f64 * scale.x * zoom).round() as i32;
                 let (w, h) = title.size;
-                let size = ((w as f64 * zoom).round() as i32, (h as f64 * zoom).round() as i32);
+                let by = zoom / bar.zoom();
+                let size = ((w as f64 * by).round() as i32, (h as f64 * by).round() as i32);
                 let area = Rectangle::new((x, frame.bar.loc.y).into(), size.into());
                 elements.push(title.at(area, self.crisp).into());
             }
             elements.push(bar.picture.at(frame.bar, self.crisp).into());
+            let colour = self.theme.edge(used);
             for (id, area) in p.lines.iter().zip(frame.lines()) {
-                elements.push(plain(id, area, self.theme.edge(used)));
+                elements.push(plain(id, area, colour));
+            }
+            if frame.round > 0.0 {
+                let thick = (frame.edge, frame.edge);
+                for (id, right) in p.lines[5..].iter().zip([false, true]) {
+                    elements.push(Element::Ring(Ring::new(id, frame.window, frame.round, thick, right, colour, self.ring)));
+                }
             }
         }
         Some(frame)
@@ -324,7 +381,9 @@ impl Lemnis {
 
     fn update_grid(&mut self) {
         let (area, scale, camera) = (self.area(), self.scale(), self.camera);
-        let spacing = grid_spacing(camera.zoom);
+        let theme = self.theme;
+        let spacing = grid_spacing(camera.zoom) * theme.spacing.clamp(1, 4) as f64;
+        let picture = !theme.picture.is_empty() && self.backdrop.is_shown();
         let on_screen = spacing * camera.zoom * scale;
         // Counted from the nearest mark: far out, a float has no room left for
         // both the place and the fraction.
@@ -335,34 +394,49 @@ impl Lemnis {
             offset(camera.x),
             offset(camera.y),
             on_screen as f32,
-            scale.round().max(1.0) as f32 * if self.theme.pattern == Ground::Lines { 1.0 } else { 2.0 },
+            scale.round().max(1.0) as f32 * match theme.weight {
+                1..=3 => theme.weight as f32,
+                _ if matches!(theme.pattern, Ground::Lines | Ground::Slants) => 1.0,
+                _ => 2.0,
+            },
         ];
-        if self.scene.grid_is == Some((is, self.theme.name)) {
+        if self.scene.grid_is == Some((is, theme, picture)) {
             return;
         }
-        self.scene.grid_is = Some((is, self.theme.name));
-        let theme = self.theme;
+        self.scene.grid_is = Some((is, theme, picture));
         let (pattern, ink) = match theme.pattern {
             Ground::Plain => (0.0, theme.ground),
             Ground::Dots => (1.0, theme.dot),
             Ground::Crosses => (2.0, theme.dot),
-            Ground::Lines => (3.0, mix(theme.ground, theme.dot, 0.5)),
+            Ground::Lines | Ground::Slants => (if theme.pattern == Ground::Lines { 3.0 } else { 5.0 }, mix(theme.ground, theme.dot, 0.5)),
+            Ground::Board => (4.0, theme.dot),
         };
+        let blend = theme.blend as usize as f32;
         let full = Rectangle::from_size((area.width.ceil() as i32, area.height.ceil() as i32).into());
-        self.scene.grid.resize(full, Some(vec![full]));
-        self.scene.grid.update_uniforms(vec![
+        let uniforms = |pattern: f32, see: bool| vec![
             Uniform::new("pixels", (is[0], is[1])),
             Uniform::new("offset", (is[2], is[3])),
             Uniform::new("spacing", is[4]),
             Uniform::new("mark", is[5]),
             Uniform::new("pattern", pattern),
             Uniform::new("ground", rgb(theme.ground)),
+            Uniform::new("ground2", rgb(theme.ground2)),
+            Uniform::new("blend", blend),
+            Uniform::new("see", if see { 1.0 } else { 0.0 }),
             Uniform::new("ink", rgb(ink)),
-        ]);
+        ];
+        // On a picture it is not opaque: what is under it is drawn.
+        self.scene.grid.resize(full, (!picture).then(|| vec![full]));
+        // On a picture without the pattern on it, nothing at all.
+        let pattern = if picture && !theme.over { 0.0 } else { pattern };
+        self.scene.grid.update_uniforms(uniforms(pattern, picture));
+        self.scene.back.resize(full, Some(vec![full]));
+        self.scene.back.update_uniforms(uniforms(0.0, false));
     }
 
     fn update_bars(&mut self) {
         let (scale, theme) = (self.scale(), self.theme);
+        let zoom = bar::zoom_for(theme, self.camera.zoom);
         for p in self.windows.iter_mut().filter(|p| p.at.is_some() && p.bar_height() > 0) {
             let title = with_states(p.surface(), |states| {
                 let data = states.data_map.get::<XdgToplevelSurfaceData>()?.lock().ok()?;
@@ -374,6 +448,7 @@ impl Lemnis {
                 title: title.unwrap_or_default(),
                 width: p.window.geometry().size.w,
                 scale,
+                zoom,
                 in_use: self.focused.as_ref() == Some(&p.window),
                 filled: p.restore.is_some(),
                 hover: hover.filter(|part| matches!(part, Part::Close | Part::Fill)),
@@ -385,6 +460,7 @@ impl Lemnis {
     pub fn draw(&mut self) {
         self.step();
         self.dirty = false;
+        let backdrop = self.backdrop();
         self.update_grid();
         let scale = Scale::from(self.scale());
         let (camera, zoom) = (self.camera, self.camera.zoom);
@@ -444,7 +520,13 @@ impl Lemnis {
         let lock: Option<Vec<Crisp>> = None;
         let (windows, focused, theme) = (&self.windows, &self.focused, self.theme);
         let grid = self.scene.grid.clone();
+        // Topmost first: the marks, the picture, the canvas around it.
+        let canvas: Vec<Element> = match backdrop {
+            Some(picture) => vec![grid.into(), Element::Crisp(picture), self.scene.back.clone().into()],
+            None => vec![grid.into()],
+        };
         let (crisp, marks) = (self.scene.crisp.clone(), self.scene.marks.clone());
+        let (cut, ring) = (self.scene.cut.clone(), self.scene.ring.clone());
         self.backend.show(&mut self.scene.damage, |renderer| {
             // The topmost first.
             let mut elements: Vec<Element> = Vec::new();
@@ -465,7 +547,7 @@ impl Lemnis {
             // Locked, the canvas is bare: no window, and nothing of the dock.
             if let Some(lock) = lock {
                 elements.extend(ui.into_iter().chain(lock).map(Element::Crisp));
-                elements.push(grid.into());
+                elements.extend(canvas);
                 return elements;
             }
             for (surface, hotspot) in &hanging {
@@ -479,7 +561,7 @@ impl Lemnis {
             elements.extend(shade);
             elements.extend(ui.into_iter().map(Element::Crisp));
             for p in windows.iter().rev() {
-                let view = View { camera: (camera.x, camera.y), zoom, scale, theme, crisp: &crisp };
+                let view = View { camera: (camera.x, camera.y), zoom, scale, theme, crisp: &crisp, cut: &cut, ring: &ring };
                 let used = focused.as_ref() == Some(&p.window);
                 let Some(frame) = view.window(renderer, p, used, &mut elements, |frame, elements| {
                     let handles = theme.mark == Mark::Handles;
@@ -494,7 +576,7 @@ impl Lemnis {
                     }
                 }
             }
-            elements.push(grid.into());
+            elements.extend(canvas);
             let alone = shot.as_ref().and_then(|job| job.of.clone());
             match shot {
                 // By itself and as big as it is, wherever the view is.
@@ -502,7 +584,7 @@ impl Lemnis {
                     let window = windows.iter().find(|p| Some(&p.window) == alone.as_ref());
                     if let Some((p, r)) = window.and_then(|p| Some((p, p.rect()?))) {
                         let mut alone = Vec::new();
-                        let view = View { camera: (r.x, r.y), zoom: 1.0, scale, theme, crisp: &crisp };
+                        let view = View { camera: (r.x, r.y), zoom: 1.0, scale, theme, crisp: &crisp, cut: &cut, ring: &ring };
                         view.window(renderer, p, true, &mut alone, |_, _| {});
                         let px = |v: f64| (v * scale.x).round() as i32;
                         job.sized((px(r.width), px(r.height))).run(renderer, &alone);

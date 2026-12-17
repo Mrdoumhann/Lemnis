@@ -45,7 +45,8 @@ impl Finder {
         Self(found)
     }
 
-    pub fn find(&self, name: &str) -> Option<Image> {
+    /// In Lemnis's pixels, and smooth.
+    pub fn find(&self, name: &str) -> Option<(Image, Image)> {
         if name.starts_with('/') {
             return read(Path::new(name));
         }
@@ -64,7 +65,7 @@ impl Finder {
     }
 }
 
-fn read(file: &Path) -> Option<Image> {
+fn read(file: &Path) -> Option<(Image, Image)> {
     if fs::metadata(file).ok()?.len() > LARGEST {
         return None;
     }
@@ -84,5 +85,6 @@ fn read(file: &Path) -> Option<Image> {
         }
         _ => return None,
     };
-    icon::from_picture(picture.data(), picture.width() as usize, picture.height() as usize)
+    let (data, w, h) = (picture.data(), picture.width() as usize, picture.height() as usize);
+    Some((icon::from_picture(data, w, h)?, icon::smooth_from_picture(data, w, h)?))
 }

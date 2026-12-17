@@ -12,10 +12,12 @@ path = "src/main.rs"
 
 [dependencies]
 lemnis-apps = { path = "../apps" }
+lemnis-bus = { path = "../bus" }
 lemnis-pixels = { path = "../pixels" }
 lemnis-settings = { path = "../settings" }
 lemnis-words = { path = "../words" }
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "webp"] }
 libc = "0.2"
+png = "0.18"
 # The one winit has too.
 smithay-client-toolkit = "0.19.2"

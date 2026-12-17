@@ -976,6 +976,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "lemnis-bus"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "lemnis-canvas"
 version = "0.1.0"
 dependencies = [
@@ -988,10 +995,12 @@ version = "0.1.0"
 dependencies = [
  "image",
  "lemnis-apps",
+ "lemnis-bus",
  "lemnis-pixels",
  "lemnis-settings",
  "lemnis-words",
  "libc",
+ "png",
  "smithay-client-toolkit",
 ]
 
@@ -1003,6 +1012,7 @@ version = "0.1.0"
 name = "lemnis-settings"
 version = "0.1.0"
 dependencies = [
+ "lemnis-pixels",
  "libc",
 ]
 
@@ -1010,7 +1020,9 @@ dependencies = [
 name = "lemnis-shell"
 version = "0.1.0"
 dependencies = [
+ "image",
  "lemnis-apps",
+ "lemnis-bus",
  "lemnis-canvas",
  "lemnis-pixels",
  "lemnis-settings",

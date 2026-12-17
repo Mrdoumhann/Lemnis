@@ -35,7 +35,12 @@ pub fn draw(theme: &Theme, look: &Look) -> Sheet {
     }
     symbol::draw(image, symbol::PADLOCK, 22, 5, theme.on);
     let time = font::width(look.time) * 4;
-    font::write_large(image, look.time, (w - time) / 2 + 2, 32, 4, ink);
+    if sheet.font == crate::theme::PIXEL {
+        font::write_large(&mut sheet.image, look.time, (w - time) / 2 + 2, 32, 4, ink);
+    } else {
+        sheet.write_sized(look.time, 0, 26, w, true, ink, 400);
+    }
+    let image: &mut Image = &mut sheet.image;
     let (x, y, fw, fh) = FIELD;
     image.fill(x, y, fw, fh, if look.checking { dim } else { CHOSEN });
     image.fill(x + 1, y + 1, fw - 2, fh - 2, mix(back, ink, 0.06));
@@ -53,6 +58,7 @@ pub fn draw(theme: &Theme, look: &Look) -> Sheet {
     let about = if look.checking { "One moment…" } else { look.about };
     sheet.write(about, 12, 110, w - 24, true, ink);
     sheet.write("Type the password, then Enter", 30, h - 13, w - 60, true, 0xffffff);
+    sheet.image.round_all(theme);
     sheet
 }
 

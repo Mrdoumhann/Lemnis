@@ -26,7 +26,7 @@ pub struct Menu {
 
 #[derive(PartialEq)]
 pub struct Is {
-    theme: &'static str,
+    theme: &'static lemnis_pixels::Theme,
     scale: f64,
     place: list::Place,
     rows: Vec<list::Row>,
@@ -192,11 +192,11 @@ impl Lemnis {
             Kind::Copied => self.clips.rows(menu.first, place.rows),
         };
         let chosen = menu.chosen - menu.first;
-        let is = Is { theme: self.theme.name, scale: self.scale(), place, rows, chosen };
+        let is = Is { theme: self.theme, scale: self.scale(), place, rows, chosen };
         if self.ui.menu_drawn.as_ref().is_some_and(|(was, _)| *was == is) {
             return Ok(());
         }
-        let sheet = list::draw(self.theme, &place, &list::Look { title, rows: &is.rows, chosen: Some(chosen), about });
+        let sheet = lemnis_pixels::at_density(UNIT as f64 * is.scale, || list::draw(self.theme, &place, &list::Look { title, rows: &is.rows, chosen: Some(chosen), about }));
         let drawn = Drawn::new(&sheet, (place.x, place.y), is.scale, &mut self.scene.words, self.backend.renderer())?;
         self.ui.menu_drawn = Some((is, drawn));
         Ok(())

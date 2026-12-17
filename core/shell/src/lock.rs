@@ -39,7 +39,7 @@ impl Key {
 
 #[derive(PartialEq)]
 struct Is {
-    theme: &'static str,
+    theme: &'static lemnis_pixels::Theme,
     scale: f64,
     at: (i32, i32),
     time: (String, String),
@@ -193,7 +193,7 @@ impl Lemnis {
         let Some(lock) = &mut self.lock else { return Ok(()) };
         let middle = |whole: f64, size: i32| ((whole / UNIT as f64) as i32 - size) / 2;
         let is = Is {
-            theme: self.theme.name,
+            theme: self.theme,
             scale,
             at: (middle(area.width, lock::SIZE.0), middle(area.height, lock::SIZE.1)),
             time: clock::now(self.settings.get("clock") == "12"),
@@ -204,14 +204,14 @@ impl Lemnis {
         if lock.drawn.as_ref().is_some_and(|(was, _)| *was == is) {
             return Ok(());
         }
-        let sheet = lock::draw(self.theme, &lock::Look {
+        let sheet = lemnis_pixels::at_density(UNIT as f64 * scale, || lock::draw(self.theme, &lock::Look {
             time: &is.time.0,
             date: &is.time.1,
             user: &lock.user,
             typed: is.typed,
             checking: is.checking,
             about: &is.about,
-        });
+        }));
         let drawn = Drawn::new(&sheet, is.at, scale, &mut self.scene.words, self.backend.renderer())?;
         lock.drawn = Some((is, drawn));
         Ok(())

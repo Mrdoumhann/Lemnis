@@ -193,6 +193,11 @@ pub fn draw(theme: &Theme, place: &Place, look: &Look) -> Sheet {
 /// A band of wine that goes out in dots at both ends.
 pub fn strip(image: &mut Image, x: i32, y: i32, width: i32, height: i32, fade: i32) {
     image.fill(x, y, width, height, BAND);
+    if image.smooth {
+        image.gradient((x, y, fade, height), BLACK, 1.0, 0.0, true);
+        image.gradient((x + width - fade, y, fade, height), BLACK, 0.0, 1.0, true);
+        return;
+    }
     for dx in 0..fade {
         for dy in 0..height {
             if !Image::dotted(dx, dy, dx as f32 / fade as f32) {
@@ -277,6 +282,29 @@ mod tests {
                 assert_eq!(place.at(place.x as f64 - 1.0, place.y as f64 + 5.0), None);
                 assert_eq!(place.at(screen.0 as f64 / 2.0, place.y as f64 - 1.0), None);
             }
+        }
+    }
+
+    /// Smooth, at a density that is not whole, what lies side by side meets:
+    /// no gap and nothing over. In Lemnis's pixels it is as it was.
+    #[test]
+    fn at_any_density_boxes_meet() {
+        let mut image = crate::Image::dense(40, 10, 2.5);
+        for x in 0..40 {
+            image.fill(x, 0, 1, 10, if x % 2 == 0 { 0x111111 } else { 0x222222 });
+        }
+        let (wide, high) = image.size();
+        assert_eq!((wide, high), (100, 25));
+        for x in 0..wide {
+            assert_ne!(image.pixel(x, 12) >> 24, 0, "a gap at {x}");
+        }
+        let widths: Vec<i32> = (0..40).map(|x| (0..wide).filter(|px| image.at(x, 5) == image.pixel(*px, 12) && (*px as f64 / 2.5) as i32 == x).count() as i32).collect();
+        assert!(widths.iter().all(|w| (2..=3).contains(w)) && widths.iter().sum::<i32>() == 100, "{widths:?}");
+        for theme in THEMES.iter().filter(|t| !t.smooth()) {
+            let place = Place::new(theme, (800, 450), 0, 0);
+            let look = Look { tiles: &[], signs: &[], hover: None, name: "Name", time: "14:32", date: "16 Dec" };
+            let sheet = crate::at_density(2.5, || draw(theme, &place, &look));
+            assert_eq!(sheet.image.density(), 1.0, "{}", theme.name);
         }
     }
 }

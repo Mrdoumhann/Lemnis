@@ -35,9 +35,14 @@ impl Words {
     /// One line of words so high, cut with three dots at a width; all of it in
     /// screen pixels.
     pub fn line(&mut self, text: &str, size: f64, room: f64) -> Line {
+        self.line_in("Sans", text, size, room)
+    }
+
+    /// The same in a font, by its family's name.
+    pub fn line_in(&mut self, font: &str, text: &str, size: f64, room: f64) -> Line {
         let (fonts, _) = self.fonts();
         let text: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).take(300).collect();
-        let whole = shape(fonts, &text, size as f32);
+        let whole = shape(fonts, font, &text, size as f32);
         if whole.width as f64 <= room {
             return whole;
         }
@@ -50,24 +55,41 @@ impl Words {
             while !text.is_char_boundary(end) {
                 end -= 1;
             }
-            let cut = shape(fonts, &format!("{}…", text[..end].trim_end()), size as f32);
+            let cut = shape(fonts, font, &format!("{}…", text[..end].trim_end()), size as f32);
             if cut.width as f64 <= room {
                 return cut;
             }
             end = end.saturating_sub(1);
         }
-        shape(fonts, "", size as f32)
+        shape(fonts, font, "", size as f32)
     }
 }
 
-fn shape(fonts: &mut FontSystem, text: &str, size: f32) -> Line {
+fn shape(fonts: &mut FontSystem, font: &str, text: &str, size: f32) -> Line {
     let mut buffer = Buffer::new(fonts, Metrics::new(size, size * 1.3));
     buffer.set_wrap(Wrap::None);
-    let attrs = Attrs::new().family(Family::SansSerif).weight(Weight::SEMIBOLD);
+    let family = match font {
+        "" | "Sans" => Family::SansSerif,
+        "Serif" => Family::Serif,
+        "Monospace" => Family::Monospace,
+        name => Family::Name(name),
+    };
+    let attrs = Attrs::new().family(family).weight(Weight::SEMIBOLD);
     buffer.set_text(text, &attrs, Shaping::Advanced, None);
     buffer.shape_until_scroll(fonts, false);
     let width = buffer.layout_runs().map(|run| run.line_w).fold(0.0, f32::max).ceil() as i32;
     Line { buffer, width }
+}
+
+/// The families of the computer's fonts, by name, each once. Looked up anew,
+/// and let go after.
+pub fn families() -> Vec<String> {
+    let mut fonts = fontdb::Database::new();
+    fonts.load_system_fonts();
+    let mut all: Vec<String> = fonts.faces().filter_map(|f| f.families.first().map(|(n, _)| n.clone())).collect();
+    all.sort_by_key(|n| n.to_lowercase());
+    all.dedup();
+    all
 }
 
 impl Line {

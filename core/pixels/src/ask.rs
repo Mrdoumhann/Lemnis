@@ -38,5 +38,6 @@ pub fn draw(theme: &Theme, look: &Look) -> Sheet {
     let about = if look.checking { "One moment…" } else { look.wrong };
     sheet.write(about, 12, 86, w - 24, true, ink);
     sheet.write("Enter: allow it   Esc: do not", 12, h - 12, w - 24, true, 0xffffff);
+    sheet.image.round_all(theme);
     sheet
 }

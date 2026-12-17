@@ -2,6 +2,7 @@
 //! (Blender, mpv, most games). Others, GNOME's for one, draw their own.
 
 use lemnis_canvas::{Point, Rect};
+use lemnis_pixels::theme::{ORDINARY, PIXEL};
 use lemnis_pixels::{bar, bar::Button, font, Theme, UNIT};
 use smithay::{backend::renderer::gles::GlesRenderer, input::pointer::CursorIcon};
 
@@ -82,6 +83,8 @@ pub struct Look {
     /// Of the window.
     pub width: i32,
     pub scale: f64,
+    /// The canvas's, for smooth themes, in steps; it is drawn as large.
+    pub zoom: f64,
     pub in_use: bool,
     pub filled: bool,
     /// The button the pointer is on.
@@ -97,7 +100,18 @@ pub struct Bar {
     pub title: Option<(Picture, i32)>,
 }
 
+/// The zoom a bar is drawn at: smooth ones at the canvas's, in eighths, so
+/// that they stay sharp; those in pixels the card makes larger.
+pub fn zoom_for(theme: &Theme, zoom: f64) -> f64 {
+    if theme.smooth() { ((zoom * 8.0).round() / 8.0).clamp(0.125, 8.0) } else { 1.0 }
+}
+
 impl Bar {
+    /// How much larger it is drawn than at no zoom.
+    pub fn zoom(&self) -> f64 {
+        self.look.zoom
+    }
+
     /// The bar as it is, or drawn anew if it should look otherwise.
     pub fn keep(bar: &mut Option<Self>, look: Look, words: &mut Words, renderer: &mut GlesRenderer) {
         if bar.as_ref().is_some_and(|b| b.look == look) {
@@ -117,10 +131,13 @@ impl Bar {
         let width = pixels(look.width);
         let room = bar::room(look.theme, width);
         // Also where the pixel font lacks a letter: all of it then, not half.
-        let ordinary = (!look.theme.pixel_titles || !font::has(&look.title)) && room > 12;
-        let scale = look.scale * UNIT as f64;
-        let line = ordinary.then(|| words.line(&look.title, 7.0 * scale, room as f64 * scale));
-        let (image, title) = bar::draw(look.theme, &bar::Look {
+        let font = look.theme.title_font;
+        let ordinary = (font != PIXEL || !font::has(&look.title)) && room > 12;
+        let font = if font == PIXEL { ORDINARY } else { font };
+        let size = 7.0 * look.theme.font_size as f64 / 100.0;
+        let scale = look.scale * look.zoom * UNIT as f64;
+        let line = ordinary.then(|| words.line_in(font, &look.title, size * scale, room as f64 * scale));
+        let (image, title) = lemnis_pixels::at_density(scale, || bar::draw(look.theme, &bar::Look {
             width,
             title: &look.title,
             ordinary: line.as_ref().map(|l| (l.width() as f64 / scale).ceil() as i32),
@@ -131,16 +148,16 @@ impl Bar {
                 Some(Part::Fill) => Some(Button::Fill),
                 _ => None,
             },
-        });
+        }));
         let title = match line.filter(|l| l.width() > 0) {
             Some(line) => {
-                let (pixels, size) = line.draw(words, title.ink, (HEIGHT as f64 * look.scale) as i32);
+                let (pixels, size) = line.draw(words, title.ink, (HEIGHT as f64 * look.scale * look.zoom) as i32);
                 Some((Picture::new(renderer, &pixels, size)?, title.x * UNIT))
             }
             None => None,
         };
         Ok(Self {
-            picture: Picture::new(renderer, &image.bytes(), (image.width, image.height))?,
+            picture: Picture::new(renderer, &image.bytes(), image.size())?,
             width: width * UNIT,
             title,
             look,

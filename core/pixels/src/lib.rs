@@ -39,40 +39,101 @@ pub const fn bright(c: Colour) -> f32 {
     (c >> 16 & 255) as f32 * 0.3 + (c >> 8 & 255) as f32 * 0.59 + (c & 255) as f32 * 0.11
 }
 
-/// A picture: empty, or whole in a colour, at each pixel.
+thread_local! {
+    static DENSITY: std::cell::Cell<f64> = const { std::cell::Cell::new(1.0) };
+}
+
+/// Draw what `draw` makes with this many screen pixels in each of ours.
+pub fn at_density<T>(density: f64, draw: impl FnOnce() -> T) -> T {
+    let before = DENSITY.with(|d| d.replace(density.clamp(0.25, 16.0)));
+    let made = draw();
+    DENSITY.with(|d| d.set(before));
+    made
+}
+
+/// Of the screen's pixels in one of ours, for what is drawn now.
+pub fn density() -> f64 {
+    DENSITY.with(|d| d.get())
+}
+
+/// A picture: empty, or whole in a colour, at each pixel. Its size and all
+/// that is drawn on it are in Lemnis pixels; what it holds is in the screen's,
+/// `density` of them to one of ours.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Image {
     pub width: i32,
     pub height: i32,
+    density: f64,
+    /// In the screen's pixels.
+    wide: i32,
+    high: i32,
+    /// Edges drawn smooth, not in steps.
+    pub smooth: bool,
     /// 0xAARRGGBB, row by row.
     pixels: Vec<u32>,
 }
 
 impl Image {
     pub fn new(width: i32, height: i32) -> Self {
+        Self::dense(width, height, 1.0)
+    }
+
+    /// With so many screen pixels in each of ours.
+    pub fn dense(width: i32, height: i32, density: f64) -> Self {
         let (width, height) = (width.max(1), height.max(1));
-        Self { width, height, pixels: vec![0; (width * height) as usize] }
+        let density = density.clamp(0.25, 16.0);
+        let side = |v: i32| ((v as f64 * density).round() as i32).max(1);
+        let (wide, high) = (side(width), side(height));
+        Self { width, height, density, wide, high, smooth: false, pixels: vec![0; (wide * high) as usize] }
     }
 
     /// From 0xAARRGGBB, row by row.
     pub fn from_pixels(width: i32, height: i32, pixels: Vec<u32>) -> Option<Self> {
         let right = width > 0 && height > 0 && pixels.len() == (width * height) as usize;
-        right.then_some(Self { width, height, pixels })
+        let (wide, high, density, smooth) = (width, height, 1.0, false);
+        right.then_some(Self { width, height, density, wide, high, smooth, pixels })
     }
 
-    /// 0xAARRGGBB; nothing outside.
+    pub fn density(&self) -> f64 {
+        self.density
+    }
+
+    /// In the screen's pixels.
+    pub fn size(&self) -> (i32, i32) {
+        (self.wide, self.high)
+    }
+
+    /// Where one of ours begins, in the screen's: all edges are rounded alike,
+    /// so that what is side by side meets with no gap.
+    fn edge(&self, v: i32) -> i32 {
+        (v as f64 * self.density).round() as i32
+    }
+
+    /// 0xAARRGGBB at one of our pixels, its middle; nothing outside.
     pub fn at(&self, x: i32, y: i32) -> u32 {
-        let inside = x >= 0 && y >= 0 && x < self.width && y < self.height;
-        if inside { self.pixels[(y * self.width + x) as usize] } else { 0 }
+        if x < 0 || y < 0 || x >= self.width || y >= self.height {
+            return 0;
+        }
+        let side = |v: i32| ((v as f64 + 0.5) * self.density) as i32;
+        self.pixel(side(x), side(y))
+    }
+
+    /// 0xAARRGGBB at one of the screen's pixels.
+    pub fn pixel(&self, x: i32, y: i32) -> u32 {
+        let inside = x >= 0 && y >= 0 && x < self.wide && y < self.high;
+        if inside { self.pixels[(y * self.wide + x) as usize] } else { 0 }
     }
 
     fn paint(&mut self, x: i32, y: i32, width: i32, height: i32, value: u32) {
-        let (from, to) = (x.clamp(0, self.width), (x + width).clamp(0, self.width));
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        let (from, to) = (self.edge(x).clamp(0, self.wide), self.edge(x + width).clamp(0, self.wide));
         if to <= from {
             return;
         }
-        for y in y.max(0)..(y + height).min(self.height) {
-            let row = (y * self.width) as usize;
+        for y in self.edge(y).max(0)..self.edge(y + height).min(self.high) {
+            let row = (y * self.wide) as usize;
             self.pixels[row + from as usize..row + to as usize].fill(value);
         }
     }
@@ -85,14 +146,192 @@ impl Image {
         self.paint(x, y, width, height, 0);
     }
 
-    /// Another picture on it, but for where that is empty.
+    /// A colour over one of the screen's pixels, `alpha` of it, 0 to 1.
+    pub fn blend(&mut self, x: i32, y: i32, colour: Colour, alpha: f32) {
+        if x < 0 || y < 0 || x >= self.wide || y >= self.high || alpha <= 0.0 {
+            return;
+        }
+        let at = (y * self.wide + x) as usize;
+        let under = self.pixels[at];
+        let a = alpha.min(1.0);
+        let below = (under >> 24) as f32 / 255.0;
+        let out = a + below * (1.0 - a);
+        if out <= 0.0 {
+            return;
+        }
+        // Mixed as the colours stand, by how much of each shows.
+        let t = a / out;
+        let colour = mix(under & 0xff_ffff, colour & 0xff_ffff, if below == 0.0 { 1.0 } else { t });
+        self.pixels[at] = colour | (((out * 255.0).round() as u32) << 24);
+    }
+
+    /// Another picture on it, but for where that is empty; half seen where it
+    /// is half seen.
     pub fn put(&mut self, other: &Self, x: i32, y: i32) {
-        for dy in 0..other.height {
-            for dx in 0..other.width {
-                let p = other.at(dx, dy);
-                if p >> 24 != 0 {
-                    self.fill(x + dx, y + dy, 1, 1, p & 0xff_ffff);
+        let (left, top) = (self.edge(x), self.edge(y));
+        let (right, bottom) = (self.edge(x + other.width), self.edge(y + other.height));
+        let per = other.density / self.density;
+        for py in top.max(0)..bottom.min(self.high) {
+            let sy = ((py - top) as f64 * per + per / 2.0) as i32;
+            for px in left.max(0)..right.min(self.wide) {
+                let sx = ((px - left) as f64 * per + per / 2.0) as i32;
+                // Made smaller, each pixel is all of those it stands for.
+                let p = if per > 1.01 {
+                    other.average((px - left) as f64 * per, (py - top) as f64 * per, per)
+                } else {
+                    other.pixel(sx.min(other.wide - 1), sy.min(other.high - 1))
+                };
+                match p >> 24 {
+                    0 => {}
+                    255 => self.pixels[(py * self.wide + px) as usize] = p,
+                    a => self.blend(px, py, p, a as f32 / 255.0),
                 }
+            }
+        }
+    }
+
+    /// Of a square of its own pixels, from a corner and so wide: each as much
+    /// as it is in it, colours by how much they are seen.
+    fn average(&self, x: f64, y: f64, side: f64) -> u32 {
+        let mut sum = [0.0f64; 4];
+        let (x0, y0) = (x.floor() as i32, y.floor() as i32);
+        let (x1, y1) = ((x + side).ceil() as i32, (y + side).ceil() as i32);
+        for py in y0..y1 {
+            let tall = (y + side).min(py as f64 + 1.0) - y.max(py as f64);
+            for px in x0..x1 {
+                let part = tall * ((x + side).min(px as f64 + 1.0) - x.max(px as f64));
+                let p = self.pixel(px, py);
+                let a = (p >> 24) as f64 / 255.0 * part;
+                sum[0] += (p >> 16 & 255) as f64 * a;
+                sum[1] += (p >> 8 & 255) as f64 * a;
+                sum[2] += (p & 255) as f64 * a;
+                sum[3] += a;
+            }
+        }
+        let alpha = sum[3] / (side * side);
+        if sum[3] <= 0.0 || alpha < 1.0 / 255.0 {
+            return 0;
+        }
+        let c = |v: f64| ((v / sum[3]).round() as u32).min(255);
+        let a = ((alpha * 255.0).round() as u32).min(255);
+        a << 24 | c(sum[0]) << 16 | c(sum[1]) << 8 | c(sum[2])
+    }
+
+    /// A shape in screen pixels by how far each is outside it, less than
+    /// nothing inside: its edge half covers a pixel. Only within the box.
+    pub fn fill_shape(&mut self, (x0, y0, x1, y1): (f64, f64, f64, f64), colour: Colour, out: impl Fn(f64, f64) -> f64) {
+        let d = self.density;
+        let (left, top) = (((x0 * d).floor() as i32).max(0), ((y0 * d).floor() as i32).max(0));
+        let (right, bottom) = (((x1 * d).ceil() as i32).min(self.wide), ((y1 * d).ceil() as i32).min(self.high));
+        for py in top..bottom {
+            for px in left..right {
+                let cover = (0.5 - out(px as f64 + 0.5, py as f64 + 0.5)).clamp(0.0, 1.0);
+                if cover >= 1.0 {
+                    self.pixels[(py * self.wide + px) as usize] = colour | 0xff00_0000;
+                } else if cover > 0.0 {
+                    self.blend(px, py, colour, cover as f32);
+                }
+            }
+        }
+    }
+
+    /// A box with round corners, `radius` of ours; at any place, in ours.
+    pub fn round_box(&mut self, x: f64, y: f64, width: f64, height: f64, radius: f64, colour: Colour) {
+        let d = self.density;
+        let (hw, hh) = (width * d / 2.0, height * d / 2.0);
+        let (cx, cy) = (x * d + hw, y * d + hh);
+        let r = (radius * d).min(hw).min(hh).max(0.0);
+        self.fill_shape((x, y, x + width, y + height), colour, |px, py| {
+            let (qx, qy) = ((px - cx).abs() - hw + r, (py - cy).abs() - hh + r);
+            let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
+            outside + qx.max(qy).min(0.0) - r
+        });
+    }
+
+    /// Round the corners of a box already drawn, `radius` of ours: its line,
+    /// if it has one of a pixel of ours, goes round them too. What is cut away
+    /// is `under`, or empty.
+    pub fn round_off(&mut self, (x, y, width, height): (i32, i32, i32, i32), radius: f64, line: Option<Colour>, under: Option<Colour>, top: bool, bottom: bool) {
+        let d = self.density;
+        let r = (radius * d).min(width as f64 * d / 2.0).min(height as f64 * d / 2.0);
+        if r < 1.0 {
+            return;
+        }
+        let thick = d;
+        let (left, right) = (x as f64 * d, (x + width) as f64 * d);
+        let (upper, lower) = (y as f64 * d, (y + height) as f64 * d);
+        let mut corners = Vec::new();
+        if top {
+            corners.extend([(left + r, upper + r, left, upper), (right - r, upper + r, right - r, upper)]);
+        }
+        if bottom {
+            corners.extend([(left + r, lower - r, left, lower - r), (right - r, lower - r, right - r, lower - r)]);
+        }
+        let side = r.ceil() as i32;
+        for (cx, cy, bx, by) in corners {
+            let (bx, by) = (bx.floor() as i32, by.floor() as i32);
+            for py in by.max(0)..(by + side).min(self.high) {
+                for px in bx.max(0)..(bx + side).min(self.wide) {
+                    let (dx, dy) = (px as f64 + 0.5 - cx, py as f64 + 0.5 - cy);
+                    let far = (dx * dx + dy * dy).sqrt();
+                    let outer = (r - far + 0.5).clamp(0.0, 1.0) as f32;
+                    let inner = (r - thick - far + 0.5).clamp(0.0, 1.0) as f32;
+                    let at = (py * self.wide + px) as usize;
+                    let mut p = self.pixels[at];
+                    if let Some(line) = line.filter(|_| inner < 1.0) {
+                        p = mix(line, p & 0xff_ffff, inner) | (p & 0xff00_0000);
+                    }
+                    self.pixels[at] = match under {
+                        Some(under) => mix(under, p & 0xff_ffff, outer) | 0xff00_0000,
+                        None => (p & 0xff_ffff) | ((((p >> 24) as f32 * outer).round() as u32) << 24),
+                    };
+                }
+            }
+        }
+    }
+
+    /// The whole of it round at the corners, in a theme with round ones: what
+    /// floats on the screen. Its line is the colour at the middle of its left.
+    pub fn round_all(&mut self, theme: &Theme) {
+        let r = theme.radius(self.width.min(self.height));
+        if r > 0.0 {
+            let line = self.at(0, self.height / 2) & 0xff_ffff;
+            self.round_off((0, 0, self.width, self.height), r, Some(line), None, true, true);
+        }
+    }
+
+    /// A soft shade under a box, `reach` of ours wide, `strength` dark at most.
+    pub fn shade(&mut self, x: f64, y: f64, width: f64, height: f64, radius: f64, reach: f64, strength: f32) {
+        let d = self.density;
+        let (hw, hh) = (width * d / 2.0, height * d / 2.0);
+        let (cx, cy) = (x * d + hw, y * d + hh);
+        let r = (radius * d).min(hw).min(hh).max(0.0);
+        let reach = (reach * d).max(1.0);
+        let (left, top) = ((((x * d) - reach).floor() as i32).max(0), (((y * d) - reach).floor() as i32).max(0));
+        let right = (((x + width) * d + reach).ceil() as i32).min(self.wide);
+        let bottom = (((y + height) * d + reach).ceil() as i32).min(self.high);
+        for py in top..bottom {
+            for px in left..right {
+                let (qx, qy) = ((px as f64 + 0.5 - cx).abs() - hw + r, (py as f64 + 0.5 - cy).abs() - hh + r);
+                let out = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - r;
+                let t = (1.0 - out / reach).clamp(0.0, 1.0);
+                if out > 0.0 && t > 0.0 {
+                    self.blend(px, py, 0, strength * (t * t) as f32);
+                }
+            }
+        }
+    }
+
+    /// A colour over a box, seen `from` at its left or top to `to` at the other
+    /// side, evenly between.
+    pub fn gradient(&mut self, (x, y, width, height): (i32, i32, i32, i32), colour: Colour, from: f32, to: f32, across: bool) {
+        let (left, top) = (self.edge(x).max(0), self.edge(y).max(0));
+        let (right, bottom) = (self.edge(x + width).min(self.wide), self.edge(y + height).min(self.high));
+        let (start, length) = if across { (self.edge(x), self.edge(x + width) - self.edge(x)) } else { (self.edge(y), self.edge(y + height) - self.edge(y)) };
+        for py in top..bottom {
+            for px in left..right {
+                let t = ((if across { px } else { py }) - start) as f32 + 0.5;
+                self.blend(px, py, colour, from + (to - from) * t / length.max(1) as f32);
             }
         }
     }
@@ -117,16 +356,40 @@ impl Image {
         }
     }
 
-    /// A box that leans to the right, as fast things do.
+    /// A box that leans to the right, as fast things do: in steps, or smooth.
     pub fn lean(&mut self, x: i32, y: i32, width: i32, height: i32, colour: Colour) {
-        for i in 0..height {
-            self.fill(x + (height - 1 - i) / 2, y + i, width, 1, colour);
+        if !self.smooth {
+            for i in 0..height {
+                self.fill(x + (height - 1 - i) / 2, y + i, width, 1, colour);
+            }
+            return;
         }
+        // Its sides go half a pixel across for each one down, as the steps do.
+        let d = self.density;
+        let (top, bottom) = (y as f64 * d, (y + height) as f64 * d);
+        let left = |py: f64| (x as f64 + (height as f64 - (py / d - y as f64)) / 2.0) * d;
+        let w = width as f64 * d;
+        // How far a pixel is from a side, across it rather than along the row.
+        let slant = (1.0f64 + 0.25).sqrt();
+        let (x0, x1) = (x as f64, (x + width) as f64 + height as f64 / 2.0);
+        self.fill_shape((x0, y as f64, x1, (y + height) as f64), colour, |px, py| {
+            let l = left(py);
+            let across = ((l - px).max(px - l - w)) / slant;
+            across.max(top - py).max(py - bottom)
+        });
     }
 
-    /// The pixels as they lie in memory: blue, green, red, alpha.
+    /// The pixels as they lie in memory: blue, green, red, alpha; the colours
+    /// made less by how little they are seen, as screens take them.
     pub fn bytes(&self) -> Vec<u8> {
-        self.pixels.iter().flat_map(|p| p.to_le_bytes()).collect()
+        let less = |p: u32| match p >> 24 {
+            255 => p,
+            a => {
+                let by = |shift: u32| ((p >> shift & 255) * a + 127) / 255 << shift;
+                by(16) | by(8) | by(0) | a << 24
+            }
+        };
+        self.pixels.iter().flat_map(|p| less(*p).to_le_bytes()).collect()
     }
 }
 

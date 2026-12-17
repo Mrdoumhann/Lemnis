@@ -10,17 +10,18 @@ use std::{
 };
 
 use lemnis_apps::Places;
-use lemnis_pixels::{symbol::{self, Symbol}, theme::{Ground, THEMES}, Theme};
+use lemnis_pixels::{symbol::{self, Symbol}, theme::Ground, Theme};
 use lemnis_settings as chosen;
 
 use crate::{
+    editor::{self, Editor},
     page::{scrolled, Area, Page, Spot, ROW},
     system::{self, Network, Sound},
     window::{App, Button, Held, Key, Press, Wake, Want, TEXT},
 };
 
-const TABS: [(&str, &str); 8] = [
-    ("look", "Look"), ("screen", "Screen"), ("mouse", "Mouse"), ("keyboard", "Keyboard"),
+const TABS: [(&str, &str); 9] = [
+    ("look", "Look"), ("theme", "Theme"), ("screen", "Screen"), ("mouse", "Mouse"), ("keyboard", "Keyboard"),
     ("sound", "Sound"), ("network", "Network"), ("apps", "Apps"), ("keys", "Keys"),
 ];
 const SIDE: i32 = 92;
@@ -132,6 +133,11 @@ pub struct Settings {
     asking: bool,
     asked_at: Option<Instant>,
     wants: Vec<Want>,
+    editor: Editor,
+    /// Of the page, as it was drawn last.
+    height: i32,
+    /// The theme in use, as it was read last.
+    theme: &'static Theme,
 }
 
 impl Settings {
@@ -142,7 +148,8 @@ impl Settings {
             now: chosen::Settings::read(), tab: 0, first: 0, layouts: layouts(), searched: String::new(),
             pointers: pointers(), sound: None, network: None, asked: None, joining: None,
             trouble: String::new(), apps: Vec::new(), kind: 0, tell, found, wake, last: None,
-            asking: false, asked_at: None, wants: Vec::new(),
+            asking: false, asked_at: None, wants: Vec::new(), editor: Editor::default(), height: 0,
+            theme: chosen::theme(&chosen::Settings::read().get("theme")),
         };
         settings.open(tab);
         settings
@@ -214,14 +221,17 @@ impl Settings {
     fn draw_look(&mut self, page: &mut Page, x: i32, width: i32) {
         page.heading("Theme", x, 12, width);
         let wide = (width - 18) / 4;
-        for (i, theme) in THEMES.iter().enumerate() {
+        let all = chosen::themes();
+        for (i, theme) in all.iter().enumerate() {
             let area = Area::new(x + (i as i32 % 4) * (wide + 6), 30 + (i as i32 / 4) * 72, wide, 66);
             small(page, theme, area, theme.name == page.theme.name);
             page.spot(area, (THEME, i));
         }
-        page.heading("Clock", x, 186, width);
+        let y = 30 + all.len().div_ceil(4) as i32 * 72;
+        page.button("Change this theme", x, y, false, (TAB, 1));
+        page.heading("Clock", x, y + 26, width);
         let half = self.now.get("clock") == "12";
-        page.choice(&[("14:32", !half), ("2:32", half)], x, 204, CLOCK);
+        page.choice(&[("14:32", !half), ("2:32", half)], x, y + 44, CLOCK);
     }
 
     fn draw_screen(&mut self, page: &mut Page, x: i32, width: i32) {
@@ -469,11 +479,20 @@ fn small(page: &mut Page, theme: &Theme, area: Area, used: bool) {
     let thick = if used { 2 } else { 1 };
     page.fill(Area::new(x + thick, y + thick, w - 2 * thick, h - 2 * thick), theme.ground);
     let (left, top, right, bottom) = (x + 2, y + 2, x + w - 2, y + h - 16);
-    for px in (left + 4..right).step_by(8) {
+    if theme.blend != lemnis_pixels::theme::Blend::None {
+        for py in top..bottom {
+            let t = (py - top) as f32 / (bottom - top).max(1) as f32;
+            page.fill(Area::new(left, py, right - left, 1), lemnis_pixels::mix(theme.ground, theme.ground2, t));
+        }
+    }
+    let step = 8 * theme.spacing.clamp(1, 4);
+    for px in (left + step / 2..right).step_by(step as usize) {
         match theme.pattern {
             Ground::Plain => {}
             Ground::Lines => page.fill(Area::new(px, top, 1, bottom - top), theme.dot),
-            _ => (top + 4..bottom).step_by(8).for_each(|py| page.fill(Area::new(px, py, 1, 1), theme.dot)),
+            Ground::Slants | Ground::Board => (top + step / 2..bottom).step_by(step as usize)
+                .for_each(|py| page.fill(Area::new(px - 1, py - 1, 3, 3), theme.dot)),
+            _ => (top + step / 2..bottom).step_by(step as usize).for_each(|py| page.fill(Area::new(px, py, 1, 1), theme.dot)),
         }
     }
     let (wx, wy, ww, wh) = (x + 10, y + 9, w - 20, h - 34);
@@ -503,10 +522,11 @@ impl App for Settings {
     }
 
     fn size(&self) -> ((i32, i32), (i32, i32)) {
-        ((460, 310), (380, 230))
+        ((520, 380), (440, 340))
     }
 
     fn draw(&mut self, page: &mut Page) {
+        self.height = page.height;
         let side = page.shade(0.05);
         page.fill(Area::new(0, 0, SIDE, page.height), side);
         let line = page.shade(0.2);
@@ -519,6 +539,7 @@ impl App for Settings {
         let (x, width) = (SIDE + 14, page.width - SIDE - 28);
         match TABS[self.tab].0 {
             "look" => self.draw_look(page, x, width),
+            "theme" => self.editor.draw(page, self.theme, x, width),
             "screen" => self.draw_screen(page, x, width),
             "mouse" => self.draw_mouse(page, x, width),
             "keyboard" => self.draw_keyboard(page, x, width),
@@ -536,7 +557,17 @@ impl App for Settings {
         let i = press.spot.1;
         match press.spot.0 {
             TAB => self.open(i),
-            THEME => self.choose("theme", THEMES[i].name),
+            THEME => {
+                if let Some(theme) = chosen::themes().get(i) {
+                    self.choose("theme", theme.name);
+                }
+            }
+            what if what >= editor::FIRST => {
+                let along = press.along;
+                if let Some(name) = self.editor.press(self.theme, press.spot, along) {
+                    self.choose("theme", &name);
+                }
+            }
             CLOCK => self.choose("clock", ["24", "12"][i]),
             SCALE => self.choose("scale", &SCALES[i].to_string()),
             SWITCH => {
@@ -599,7 +630,19 @@ impl App for Settings {
         }
     }
 
+    fn released(&mut self, spot: Spot) {
+        if spot.0 >= editor::FIRST {
+            self.editor.released();
+        }
+    }
+
     fn drag(&mut self, spot: Spot, along: f64, _: (f64, f64)) {
+        if spot.0 >= editor::FIRST {
+            if let Some(name) = self.editor.press(self.theme, spot, along) {
+                self.choose("theme", &name);
+            }
+            return;
+        }
         self.slide(spot, along);
     }
 
@@ -623,6 +666,12 @@ impl App for Settings {
             }
             return;
         }
+        if self.editor.is_writing() {
+            if let Some(name) = self.editor.typed(self.theme, key, held) {
+                self.choose("theme", &name);
+            }
+            return;
+        }
         let keyboard = TABS[self.tab].0 == "keyboard";
         match key {
             Key::Letter(c) if keyboard => self.searched.push(c),
@@ -638,6 +687,7 @@ impl App for Settings {
     fn wheel(&mut self, steps: f64, at: (i32, i32), _: Held) {
         let count = match TABS[self.tab].0 {
             _ if at.0 < SIDE => return,
+            "theme" => return self.editor.wheel(steps, self.height),
             "mouse" => self.pointers.len(),
             "keyboard" => self.layout_rows().len(),
             "apps" => self.apps.iter().filter(|a| a.kind == self.kind).count(),
@@ -650,6 +700,8 @@ impl App for Settings {
 
     fn heard(&mut self) -> bool {
         self.now = chosen::Settings::read();
+        self.theme = chosen::theme(&self.now.get("theme"));
+        self.editor.heard(self.theme);
         while let Ok(found) = self.found.try_recv() {
             match found {
                 Found::Sound(sound) => {

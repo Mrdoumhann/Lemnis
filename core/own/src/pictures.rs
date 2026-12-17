@@ -41,7 +41,7 @@ impl Picture {
         (self.levels[0].width as f64, self.levels[0].height as f64)
     }
 
-    fn new(picture: DynamicImage) -> Self {
+    pub fn new(picture: DynamicImage) -> Self {
         let picture = picture.into_rgba8();
         let (width, height) = (picture.width() as usize, picture.height() as usize);
         let pixels = picture.pixels().map(|p| {

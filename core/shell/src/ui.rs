@@ -117,7 +117,7 @@ struct Item {
 /// All the pictures depend on, to know when they are to be drawn again.
 #[derive(PartialEq)]
 struct DockIs {
-    theme: &'static str,
+    theme: &'static lemnis_pixels::Theme,
     scale: f64,
     place: dock::Place,
     tiles: Vec<(String, bool, bool)>,
@@ -130,7 +130,7 @@ struct DockIs {
 
 #[derive(PartialEq)]
 struct ShelfIs {
-    theme: &'static str,
+    theme: &'static lemnis_pixels::Theme,
     scale: f64,
     place: shelf::Place,
     searched: String,
@@ -162,7 +162,7 @@ pub struct Ui {
     /// Of the wheel on the sign for the sound, less than a notch.
     rest: f64,
     armed: Option<(Over, u32)>,
-    unknown: Option<Image>,
+    unknown: Option<[Image; 2]>,
     dock_drawn: Option<(DockIs, Drawn)>,
     shelf_drawn: Option<(ShelfIs, Drawn)>,
     pub menu: Option<Menu>,
@@ -209,20 +209,24 @@ impl Drawn {
         let px = |v: i32| (v as f64 * unit).round() as i32;
         let mut all = Vec::new();
         for words in &sheet.words {
-            let line = fonts.line(&words.text, 7.0 * unit, words.room as f64 * unit);
+            let line = fonts.line_in(words.font, &words.text, 7.0 * unit * words.size as f64 / 100.0, words.room as f64 * unit);
             if line.width() == 0 {
                 continue;
             }
             let beside = if words.centred { (px(words.room) - line.width()) / 2 } else { 0 };
-            let (pixels, size) = line.draw(fonts, words.ink, px(sheet::LINE));
+            let (pixels, size) = line.draw(fonts, words.ink, px(sheet::LINE * words.size.max(100) / 100));
             let place = (px(at.0 + words.x) + beside, px(at.1 + words.y));
             let area = Rectangle::new(place.into(), size.into());
             all.push((Picture::new(renderer, &pixels, size)?, area));
         }
         let image = &sheet.image;
         let (left, top) = (px(at.0), px(at.1));
-        let size = (px(at.0 + image.width) - left, px(at.1 + image.height) - top);
-        let picture = Picture::new(renderer, &image.bytes(), (image.width, image.height))?;
+        // Drawn at the screen's pixels, unless it was not; then made as large.
+        let size = match image.density() == unit {
+            true => image.size(),
+            false => (px(at.0 + image.width) - left, px(at.1 + image.height) - top),
+        };
+        let picture = Picture::new(renderer, &image.bytes(), image.size())?;
         all.push((picture, Rectangle::new((left, top).into(), size.into())));
         Ok(Self(all))
     }
@@ -768,7 +772,7 @@ impl Lemnis {
         };
         let used = |item: &Item| item.windows.iter().any(|w| self.focused.as_ref() == Some(w));
         let is = DockIs {
-            theme: self.theme.name,
+            theme: self.theme,
             scale: self.scale(),
             place,
             tiles: items.iter().map(|i| (i.id.clone(), !i.windows.is_empty(), used(i))).collect(),
@@ -781,12 +785,13 @@ impl Lemnis {
         if self.ui.dock_drawn.as_ref().is_some_and(|(was, _)| *was == is) {
             return Ok(());
         }
-        let unknown = self.ui.unknown.get_or_insert_with(|| icon::draw(icon::Kind::Any));
+        let smooth = self.theme.smooth();
+        let unknown = &self.ui.unknown.get_or_insert_with(|| icon::both(icon::Kind::Any))[smooth as usize];
         let tiles: Vec<dock::Tile> = items
             .iter()
             .zip(&is.tiles)
             .map(|(item, (_, open, in_use))| dock::Tile {
-                icon: item.app.map_or(&*unknown, |a| &self.ui.apps[a].icon),
+                icon: item.app.map_or(unknown, |a| self.ui.apps[a].icon_for(smooth)),
                 open: *open,
                 in_use: *in_use,
             })
@@ -794,7 +799,7 @@ impl Lemnis {
         let look = dock::Look {
             tiles: &tiles, signs: &is.signs, hover, name: &is.name, time: &is.time.0, date: &is.time.1,
         };
-        let sheet = dock::draw(self.theme, &place, &look);
+        let sheet = lemnis_pixels::at_density(UNIT as f64 * is.scale, || dock::draw(self.theme, &place, &look));
         let drawn = Drawn::new(
             &sheet, (place.x, place.y), is.scale, &mut self.scene.words, self.backend.renderer(),
         )?;
@@ -813,7 +818,7 @@ impl Lemnis {
         let apps = &self.ui.apps;
         let is_kept = |app: usize| self.ui.kept.contains(&apps[app].entry.id);
         let is = ShelfIs {
-            theme: self.theme.name,
+            theme: self.theme,
             scale: self.scale(),
             place,
             searched: shelf.searched.clone(),
@@ -827,7 +832,7 @@ impl Lemnis {
         }
         let cards: Vec<shelf::Card> = is.shown.iter().map(|(app, kept)| shelf::Card {
             name: &apps[*app].entry.name,
-            icon: &apps[*app].icon,
+            icon: apps[*app].icon_for(self.theme.smooth()),
             colour: apps[*app].colour,
             kept: *kept,
         }).collect();
@@ -840,7 +845,7 @@ impl Lemnis {
             None if self.ui.scan == 0 => "Looking for apps…".into(),
             None => "No app by that name".into(),
         };
-        let sheet = shelf::draw(self.theme, &place, &shelf::Look {
+        let sheet = lemnis_pixels::at_density(UNIT as f64 * is.scale, || shelf::draw(self.theme, &place, &shelf::Look {
             cards: &cards,
             chosen: shelf.chosen.checked_sub(first).filter(|i| *i < cards.len()),
             searched: &is.searched,
@@ -848,7 +853,7 @@ impl Lemnis {
             about: &about,
             above: shelf.row > 0,
             below: first + cards.len() < shelf.found.len(),
-        });
+        }));
         let drawn = Drawn::new(
             &sheet, (place.x, place.y), is.scale, &mut self.scene.words, self.backend.renderer(),
         )?;

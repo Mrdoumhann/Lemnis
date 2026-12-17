@@ -70,8 +70,17 @@ impl Places {
 pub struct App {
     pub entry: Entry,
     pub icon: Image,
+    /// The same, smooth and with many more pixels.
+    pub smooth: Image,
     /// Of its box on the shelf.
     pub colour: Colour,
+}
+
+impl App {
+    /// Its icon, smooth or in Lemnis's pixels.
+    pub fn icon_for(&self, smooth: bool) -> &Image {
+        if smooth { &self.smooth } else { &self.icon }
+    }
 }
 
 /// All that can be started, by name.
@@ -82,8 +91,8 @@ pub fn all(places: &Places) -> Vec<App> {
         .map(|entry| {
             // A picture that cannot be read costs its app the icon, no more.
             let picture = std::panic::catch_unwind(|| finder.find(&entry.icon)).ok().flatten();
-            let icon = picture.unwrap_or_else(|| icon::draw(entry.kind()));
-            App { colour: shelf::colour(&entry.id, &icon), icon, entry }
+            let (icon, smooth) = picture.unwrap_or_else(|| (icon::draw(entry.kind()), icon::draw_smooth(entry.kind())));
+            App { colour: shelf::colour(&entry.id, &icon), icon, smooth, entry }
         })
         .collect();
     apps.sort_by_cached_key(|a| (search::fold(&a.entry.name), a.entry.id.clone()));
@@ -186,7 +195,7 @@ mod tests {
         let places = Places { data: vec![], config: PathBuf::new(), path: vec![], language: "tr_TR.UTF-8".into(), desktop: "Lemnis".into() };
         let text = format!("[Desktop Entry]\nType=Application\n{text}");
         let entry = Entry::read(id, Path::new("/x.desktop"), &text, &places).unwrap();
-        App { entry, icon: Image::new(1, 1), colour: 0 }
+        App { entry, icon: Image::new(1, 1), smooth: Image::new(1, 1), colour: 0 }
     }
 
     #[test]

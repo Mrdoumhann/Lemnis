@@ -4,7 +4,11 @@
 //!   lemnis-own pictures [picture]
 //!   lemnis-own settings [look|screen|mouse|keyboard|sound|network|apps|keys]
 
+mod editor;
+mod field;
 mod files;
+mod portal;
+mod thumbs;
 mod page;
 mod pictures;
 mod places;
@@ -19,6 +23,8 @@ fn main() {
     let ended = match words.first().and_then(|w| w.to_str()) {
         Some("settings") | None => window::run(|wake| Box::new(settings::Settings::new(wake, rest))),
         Some("files") => window::run(|wake| Box::new(files::Files::new(wake, rest))),
+        Some("portal") => portal::run(),
+        Some("choose") => window::run(|wake| Box::new(files::Files::choosing(wake, rest))),
         Some("pictures") => window::run(|wake| Box::new(pictures::Pictures::new(wake, rest))),
         Some(other) => Err(format!("there is no {other:?} here: files, pictures, settings").into()),
     };

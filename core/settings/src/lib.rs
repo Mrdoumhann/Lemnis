@@ -3,6 +3,7 @@
 //! Lemnis and its own apps read it and hear when it changes; there is no other
 //! way for them to tell each other.
 
+use lemnis_pixels::{theme::{self, THEMES}, Theme};
 use std::{
     ffi::CString,
     fs, io,
@@ -14,7 +15,7 @@ use std::{
 };
 
 /// All there are, and what each is when nothing was chosen.
-pub const NAMES: [(&str, &str); 19] = [
+pub const NAMES: [(&str, &str); 22] = [
     ("theme", "16-bit"),
     ("dock", ""),
     ("scale", "1"),
@@ -34,6 +35,10 @@ pub const NAMES: [(&str, &str); 19] = [
     ("tap", "yes"),
     ("clock", "24"),
     ("monitor", ""),
+    // As Files was left: a list or a grid, and how large.
+    ("files-view", "list"),
+    ("files-zoom", "48"),
+    ("files-columns", "size,changed"),
 ];
 
 pub fn file() -> Option<PathBuf> {
@@ -121,6 +126,62 @@ impl AsFd for Watch {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.0.as_fd()
     }
+}
+
+// ---- the user's own themes, beside the settings ------------------------------
+
+fn themes_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("themes"))
+}
+
+/// Lemnis's and the user's, in that order.
+pub fn themes() -> Vec<&'static Theme> {
+    let text = themes_file().and_then(|f| fs::read_to_string(f).ok()).unwrap_or_default();
+    THEMES.iter().chain(theme::own(&text)).collect()
+}
+
+/// By its name, however it is written; else the first.
+pub fn theme(name: &str) -> &'static Theme {
+    let name = name.trim();
+    let all = themes();
+    all.iter().find(|t| t.name.eq_ignore_ascii_case(name)).copied().unwrap_or(&THEMES[0])
+}
+
+/// The one after it, round and round.
+pub fn next_theme(now: &Theme) -> &'static Theme {
+    let all = themes();
+    let at = all.iter().position(|t| t.name == now.name).unwrap_or(0);
+    all[(at + 1) % all.len()]
+}
+
+/// One of the user's own, as it is now; in place of the one called `was`.
+pub fn keep_theme(was: &str, theme: &Theme) -> io::Result<()> {
+    change_themes(|all| match all.iter().position(|t| t.name == was) {
+        Some(at) => all[at] = theme.clone(),
+        None => all.push(theme.clone()),
+    })
+}
+
+pub fn forget_theme(name: &str) -> io::Result<()> {
+    change_themes(|all| all.retain(|t| t.name != name))
+}
+
+fn change_themes(change: impl FnOnce(&mut Vec<Theme>)) -> io::Result<()> {
+    let file = themes_file().ok_or_else(|| io::Error::other("no home folder"))?;
+    let text = match fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    let mut all: Vec<Theme> = theme::own(&text).into_iter().cloned().collect();
+    change(&mut all);
+    let text: Vec<String> = all.iter().map(|t| t.to_text()).collect();
+    if let Some(folder) = file.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let new = file.with_extension("new");
+    fs::write(&new, text.join("\n"))?;
+    fs::rename(new, file)
 }
 
 pub fn keep(name: &str, value: &str) -> io::Result<()> {

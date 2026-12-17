@@ -59,7 +59,8 @@ pub fn room(theme: &Theme, width: i32) -> i32 {
 
 pub fn draw(theme: &Theme, look: &Look) -> (Image, Title) {
     let (w, used) = (look.width, look.in_use);
-    let mut image = Image::new(w, HEIGHT);
+    let mut image = Image::dense(w, HEIGHT, if theme.smooth() { crate::density() } else { 1.0 });
+    image.smooth = theme.smooth();
     let cartridge = theme.style == Style::Cartridge;
     let filled = theme.mark == Mark::Filled && used;
     let name = match look.ordinary {
@@ -152,8 +153,11 @@ pub fn draw(theme: &Theme, look: &Look) -> (Image, Title) {
         symbol::draw(&mut image, sign, x + 2, TOP + 2, ink);
     }
 
-    // ---- the corners, a step or two in ----
-    if theme.corner > 0 {
+    // ---- the corners, a step or two in, or round ----
+    if theme.smooth() {
+        let line = theme.edge(used);
+        image.round_off((0, 0, w, HEIGHT + 8), theme.radius(HEIGHT), Some(line), None, true, false);
+    } else if theme.corner > 0 {
         let steps: &[(i32, i32)] = if theme.corner == 1 { &[(0, 0)] } else { &[(0, 0), (1, 0), (0, 1)] };
         for (x, y) in steps {
             image.clear(*x, *y, 1, 1);

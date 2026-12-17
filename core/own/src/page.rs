@@ -8,6 +8,24 @@ use lemnis_words::Words;
 
 use crate::pictures::Picture;
 
+thread_local! {
+    /// Ordinary fonts, for the page and for knowing how wide words are.
+    pub static WORDS: std::cell::RefCell<Words> = std::cell::RefCell::new(Words::default());
+}
+
+/// How wide words are in a font, in the page's pixels.
+pub fn measure(font: &str, size: i32, text: &str) -> f64 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    if font == lemnis_pixels::theme::PIXEL && font::has(text) {
+        return font::width(text) as f64 + 1.0;
+    }
+    let font = if font == lemnis_pixels::theme::PIXEL { lemnis_pixels::theme::ORDINARY } else { font };
+    // Large, for the fraction of a pixel.
+    WORDS.with(|w| w.borrow_mut().line_in(font, text, 28.0 * size as f64 / 100.0, f64::MAX).width() as f64 / 4.0)
+}
+
 /// A part that can be pressed: which kind, and which of them. The app's own.
 pub type Spot = (u16, usize);
 
@@ -43,6 +61,8 @@ pub struct Page {
     /// Of the screen's pixels in one of ours.
     pub unit: f64,
     pub photo: Option<Photo>,
+    /// More of them, as the small pictures of files.
+    pub photos: Vec<Photo>,
 }
 
 /// A picture that is not in Lemnis pixels, under the rest of the page.
@@ -58,7 +78,7 @@ impl Page {
     pub fn new(theme: &'static Theme, width: i32, height: i32, at: Option<(i32, i32)>) -> Self {
         let mut sheet = Sheet::new(theme, width, height);
         sheet.image.fill(0, 0, width, height, theme.surface);
-        Self { theme, sheet, width, height, at, spots: Vec::new(), unit: 1.0, photo: None }
+        Self { theme, sheet, width, height, at, spots: Vec::new(), unit: 1.0, photo: None, photos: Vec::new() }
     }
 
     pub fn over(&self, area: Area) -> bool {
@@ -111,7 +131,10 @@ impl Page {
             image.fill(x + 1, y + 1, w - 2, 1, light);
             image.fill(x + 1, y + 1, 1, h - 2, light);
         }
-        if theme.corner > 0 {
+        if theme.smooth() {
+            let under = image.at(x - 1, y + h / 2) & 0xff_ffff;
+            image.round_off((x, y, w, h), theme.radius(h) * 0.7, Some(edge), Some(under), true, true);
+        } else if theme.corner > 0 {
             for (cx, cy) in [(x, y), (x + w - 1, y), (x, y + h - 1), (x + w - 1, y + h - 1)] {
                 image.fill(cx, cy, 1, 1, theme.surface);
             }
@@ -196,6 +219,13 @@ impl Page {
         self.fill(Area::new(area.x + 1, area.y + 1, area.width - 2, area.height - 2), inside);
         let y = area.y + (area.height - font::HEIGHT) / 2;
         let room = area.width - 12;
+        let was = std::mem::replace(&mut self.sheet.font, self.theme.text_font);
+        self.field_text(text, hint, area, used, y, room);
+        self.sheet.font = was;
+        self.spot(area, spot);
+    }
+
+    fn field_text(&mut self, text: &str, hint: &str, area: Area, used: bool, y: i32, room: i32) {
         if text.is_empty() && !used {
             self.dim(hint, area.x + 5, y, room);
         } else {
@@ -215,7 +245,20 @@ impl Page {
                 self.text(&format!("{shown}{mark}"), area.x + 5, y, room);
             }
         }
-        self.spot(area, spot);
+    }
+
+    /// What the user wrote or named, as names of files: in the font for it.
+    pub fn written(&mut self, text: &str, x: i32, y: i32, room: i32, ink: Colour) {
+        let was = std::mem::replace(&mut self.sheet.font, self.theme.text_font);
+        self.sheet.write(text, x, y, room, false, ink);
+        self.sheet.font = was;
+    }
+
+    /// In a font by its name, as it is shown when one is chosen.
+    pub fn in_font(&mut self, font: &'static str, text: &str, x: i32, y: i32, room: i32, ink: Colour) {
+        let was = std::mem::replace(&mut self.sheet.font, font);
+        self.sheet.write(text, x, y, room, false, ink);
+        self.sheet.font = was;
     }
 
     /// The ground of one row, for what is written on it after.
@@ -248,10 +291,12 @@ impl Page {
         let unit = self.unit;
         let image: &Image = &self.sheet.image;
         let (width, height) = (size.0 as usize, size.1 as usize);
-        let columns: Vec<i32> = (0..width).map(|x| ((x as f64 + 0.5) / unit) as i32).collect();
+        // Drawn at the screen's pixels already, but for a size that changed.
+        let per = image.density() / unit;
+        let columns: Vec<i32> = (0..width).map(|x| ((x as f64 + 0.5) * per) as i32).collect();
         let mut last = None;
         for y in 0..height {
-            let from = ((y as f64 + 0.5) / unit) as i32;
+            let from = ((y as f64 + 0.5) * per) as i32;
             let start = y * width * 4;
             if last == Some(from) {
                 canvas.copy_within(start - width * 4..start, start);
@@ -259,21 +304,21 @@ impl Page {
             }
             last = Some(from);
             for (out, x) in canvas[start..start + width * 4].chunks_exact_mut(4).zip(&columns) {
-                out.copy_from_slice(&image.at(*x, from).to_le_bytes());
+                out.copy_from_slice(&image.pixel(*x, from).to_le_bytes());
             }
         }
         let px = |v: i32| (v as f64 * unit).round() as i32;
-        if let Some(Photo { area, picture, at, scale }) = &self.photo {
+        for Photo { area, picture, at, scale } in self.photo.iter().chain(&self.photos) {
             let within = (px(area.x), px(area.y), px(area.x + area.width).min(size.0), px(area.y + area.height).min(size.1));
             picture.put_on(canvas, size.0, within, (at.0 * unit, at.1 * unit), scale * unit);
         }
         for line in &self.sheet.words {
-            let drawn = words.line(&line.text, 7.0 * unit, line.room as f64 * unit);
+            let drawn = words.line_in(line.font, &line.text, 7.0 * unit * line.size as f64 / 100.0, line.room as f64 * unit);
             if drawn.width() == 0 {
                 continue;
             }
             let beside = if line.centred { (px(line.room) - drawn.width()) / 2 } else { 0 };
-            let (pixels, (w, h)) = drawn.draw(words, line.ink, px(sheet::LINE));
+            let (pixels, (w, h)) = drawn.draw(words, line.ink, px(sheet::LINE * line.size.max(100) / 100));
             over(canvas, size, &pixels, (px(line.x) + beside, px(line.y), w, h));
         }
     }

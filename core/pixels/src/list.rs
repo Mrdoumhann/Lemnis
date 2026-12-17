@@ -107,6 +107,7 @@ pub fn draw(theme: &Theme, place: &Place, look: &Look) -> Sheet {
         sheet.write(&row.note, w - 8 - note + 2, at, note, false, dim);
     }
     sheet.write(look.about, 8, h - 12, w - 16, true, 0xffffff);
+    sheet.image.round_all(theme);
     sheet
 }
 

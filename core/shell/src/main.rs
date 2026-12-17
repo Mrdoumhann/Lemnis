@@ -8,6 +8,7 @@
 mod agent;
 #[cfg(feature = "screen")]
 mod auth;
+mod backdrop;
 mod backend;
 mod bar;
 #[cfg(feature = "screen")]
@@ -24,6 +25,7 @@ mod notices;
 mod picture;
 mod protocols;
 mod render;
+mod round;
 #[cfg(feature = "screen")]
 mod screen;
 mod settings;
@@ -66,6 +68,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     shot::listen(&mut state)?;
     x11::listen(&mut state)?;
     clips::listen(&mut state)?;
+    backdrop::listen(&mut state)?;
     // In a window, the desktop around has what apps say.
     #[cfg(feature = "screen")]
     if !state.backend.windowed() {

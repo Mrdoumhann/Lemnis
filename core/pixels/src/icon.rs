@@ -35,17 +35,39 @@ const V: Colour = 0x7b54c9;
 const S: Colour = 0xe3b27a;
 
 impl Image {
-    /// A box without its corner pixels.
+    /// A box without its corner pixels, or with round ones.
     fn tile(&mut self, x: i32, y: i32, w: i32, h: i32, c: Colour) {
+        if self.smooth {
+            self.round_box(x as f64, y as f64, w as f64, h as f64, 1.5, c);
+            return;
+        }
         self.fill(x + 1, y, w - 2, h, c);
         self.fill(x, y + 1, w, h - 2, c);
     }
 
     fn shape(&mut self, c: Colour, inside: impl Fn(f32, f32) -> bool) {
-        for y in 0..self.height {
-            for x in 0..self.width {
-                if inside(x as f32 + 0.5, y as f32 + 0.5) {
-                    self.fill(x, y, 1, 1, c);
+        if !self.smooth {
+            for y in 0..self.height {
+                for x in 0..self.width {
+                    if inside(x as f32 + 0.5, y as f32 + 0.5) {
+                        self.fill(x, y, 1, 1, c);
+                    }
+                }
+            }
+            return;
+        }
+        // Each of the screen's pixels as much as sixteen points in it are.
+        let d = self.density() as f32;
+        let (wide, high) = self.size();
+        for py in 0..high {
+            for px in 0..wide {
+                let mut n = 0;
+                for i in 0..16 {
+                    let (sx, sy) = ((i % 4) as f32 + 0.5, (i / 4) as f32 + 0.5);
+                    n += inside((px as f32 + sx / 4.0) / d, (py as f32 + sy / 4.0) / d) as u32;
+                }
+                if n > 0 {
+                    self.blend(px, py, c, n as f32 / 16.0);
                 }
             }
         }
@@ -66,8 +88,30 @@ impl Image {
     }
 }
 
+/// Of the screen's pixels in one of the icons' when they are smooth: enough
+/// for a screen at twice the usual size.
+pub const DENSE: f64 = 4.0;
+
 pub fn draw(kind: Kind) -> Image {
     let mut p = Image::new(SIZE, SIZE);
+    paint(&mut p, kind);
+    p
+}
+
+/// Both: in Lemnis's pixels, and smooth.
+pub fn both(kind: Kind) -> [Image; 2] {
+    [draw(kind), draw_smooth(kind)]
+}
+
+/// The same, smooth and with many more pixels.
+pub fn draw_smooth(kind: Kind) -> Image {
+    let mut p = Image::dense(SIZE, SIZE, DENSE);
+    p.smooth = true;
+    paint(&mut p, kind);
+    p
+}
+
+fn paint(p: &mut Image, kind: Kind) {
     match kind {
         Kind::Terminal => {
             p.tile(2, 4, 28, 24, K);
@@ -160,7 +204,39 @@ pub fn draw(kind: Kind) -> Image {
             }
         }
     }
-    p
+}
+
+/// A picture of any size as a smooth icon, in all its colours and with many
+/// more pixels: what is drawn in it fills the icon, less a pixel around.
+pub fn smooth_from_picture(rgba: &[u8], width: usize, height: usize) -> Option<Image> {
+    if width == 0 || height == 0 || rgba.len() != width * height * 4 {
+        return None;
+    }
+    let solid = |x: usize, y: usize| rgba[(y * width + x) * 4 + 3] > 20;
+    let columns: Vec<usize> = (0..width).filter(|x| (0..height).any(|y| solid(*x, y))).collect();
+    let rows: Vec<usize> = (0..height).filter(|y| (0..width).any(|x| solid(x, *y))).collect();
+    let (left, right) = (*columns.first()?, columns.last()? + 1);
+    let (top, bottom) = (*rows.first()?, rows.last()? + 1);
+    let mut out = Image::dense(SIZE, SIZE, DENSE);
+    out.smooth = true;
+    let (side, _) = out.size();
+    let margin = DENSE as f32;
+    let inside = side as f32 - 2.0 * margin;
+    let (wide, high) = ((right - left) as f32, (bottom - top) as f32);
+    let step = wide.max(high) / inside;
+    let x0 = left as f32 - (inside * step - wide) / 2.0 - margin * step;
+    let y0 = top as f32 - (inside * step - high) / 2.0 - margin * step;
+    for y in 0..side {
+        for x in 0..side {
+            let [r, g, b, a] = average(rgba, width, height, x0 + x as f32 * step, y0 + y as f32 * step, step);
+            if a > 0.004 {
+                // The colours were times alpha.
+                let c = |v: f32| ((v / a * 255.0).round().clamp(0.0, 255.0)) as u32;
+                out.blend(x, y, c(r) << 16 | c(g) << 8 | c(b), a.min(1.0));
+            }
+        }
+    }
+    Some(out)
 }
 
 /// A picture of any size as an icon: what is drawn in it fills the icon, in

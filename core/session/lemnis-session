@@ -3,7 +3,7 @@
 # by hand from a text terminal. What it says: journalctl --user -t lemnis
 shared=$(dirname "$(readlink -f "$0")")/../lib/lemnis
 passed=(WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
-    GDK_BACKEND QT_QPA_PLATFORM ELECTRON_OZONE_PLATFORM_HINT)
+    GDK_BACKEND QT_QPA_PLATFORM ELECTRON_OZONE_PLATFORM_HINT GTK_USE_PORTAL)
 
 if [[ ${1:-} == --inside ]]; then
     # Lemnis is up, and this is the first it opens. The services of the user
@@ -18,7 +18,8 @@ fi
 
 if [[ ${1:-} != --login ]]; then
     # Through the user's shell, for the PATH and the rest set up there.
-    export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=Lemnis
+    # GTK 3 apps and Firefox open and save with Lemnis's windows too.
+    export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=Lemnis GTK_USE_PORTAL=1
     exec "${SHELL:-/bin/bash}" -l -c "exec '$(readlink -f "$0")' --login"
 fi
 

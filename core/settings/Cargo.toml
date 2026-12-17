@@ -7,4 +7,5 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+lemnis-pixels = { path = "../pixels" }
 libc = "0.2"

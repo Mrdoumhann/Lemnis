@@ -77,8 +77,9 @@ pub struct Placed {
     pub barred: bool,
     pub fullscreen: bool,
     pub bar: Option<Bar>,
-    /// Of the line on three of its sides, and of its shadow on two.
-    pub lines: [Id; 5],
+    /// Of the line on three of its sides, of its shadow on two, and of the
+    /// line round its corners below.
+    pub lines: [Id; 7],
 }
 
 #[derive(Clone, Copy)]
@@ -124,6 +125,9 @@ pub struct Protocols {
     pub seats: SeatState<Lemnis>,
     pub data_device: DataDeviceState,
     pub primary: PrimarySelectionState,
+    /// For programs without a window, as wl-copy: what is copied, and to copy.
+    pub control: smithay::wayland::selection::ext_data_control::DataControlState,
+    pub control_wlr: smithay::wayland::selection::wlr_data_control::DataControlState,
     pub activation: XdgActivationState,
     pub dmabuf: DmabufState,
     /// None where the processor draws: apps then share plain memory.
@@ -173,6 +177,7 @@ pub struct Lemnis {
     pub shot: Shot,
     pub x11: Option<crate::x11::X11>,
     pub clips: crate::clips::Clips,
+    pub backdrop: crate::backdrop::Backdrop,
     /// Who is told what the user answers, and what they are asked now.
     #[cfg(feature = "screen")]
     pub agent: Option<std::sync::mpsc::Sender<crate::agent::Answer>>,
@@ -211,6 +216,8 @@ impl Lemnis {
         seat.add_keyboard(Default::default(), 300, 30)?;
         seat.add_pointer();
         let primary = PrimarySelectionState::new::<Self>(&dh);
+        let control = smithay::wayland::selection::ext_data_control::DataControlState::new::<Self, _>(&dh, Some(&primary), |_| true);
+        let control_wlr = smithay::wayland::selection::wlr_data_control::DataControlState::new::<Self, _>(&dh, Some(&primary), |_| true);
         let protocols = Protocols {
             compositor: CompositorState::new::<Self>(&dh),
             xdg_shell: XdgShellState::new::<Self>(&dh),
@@ -228,6 +235,8 @@ impl Lemnis {
             _constraints: PointerConstraintsState::new::<Self>(&dh),
             _relative: RelativePointerManagerState::new::<Self>(&dh),
             primary,
+            control,
+            control_wlr,
             seats,
         };
         let socket = Self::listen(event_loop, display)?;
@@ -264,6 +273,7 @@ impl Lemnis {
             shot: Shot::default(),
             x11: None,
             clips: Default::default(),
+            backdrop: Default::default(),
             #[cfg(feature = "screen")]
             agent: None,
             #[cfg(feature = "screen")]
