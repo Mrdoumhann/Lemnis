@@ -138,6 +138,15 @@ impl Lemnis {
         self.refresh_pointer();
     }
 
+    /// Nothing typed, and nothing said of what was.
+    pub fn forget_typed(&mut self) {
+        if let Some(lock) = self.lock.as_mut() {
+            lock.secret.clear();
+            lock.about.clear();
+            self.dirty = true;
+        }
+    }
+
     pub fn type_in_lock(&mut self, typed: Key) {
         let Some(lock) = self.lock.as_mut().filter(|l| !l.checking) else { return };
         self.dirty = true;

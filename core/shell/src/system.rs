@@ -29,6 +29,7 @@ enum Heard {
     Lock,
     Unlock,
     Sleep,
+    Woke,
     /// For as long as it is held, the computer waits before it sleeps.
     Hold(OwnedFd),
 }
@@ -71,8 +72,19 @@ impl Lemnis {
             }
             Heard::Unlock => self.unlock(),
             Heard::Hold(hold) => self.hold = Some(hold),
+            // What was typed in the moment before, or as it woke, is not the
+            // beginning of a password.
+            Heard::Sleep | Heard::Woke if self.locked() => {
+                self.forget_typed();
+                if matches!(heard, Heard::Sleep) {
+                    let hold = self.hold.take();
+                    self.after(DRAWN, move |_| drop(hold));
+                }
+            }
+            Heard::Woke => {}
             Heard::Sleep => {
                 self.lock();
+                self.forget_typed();
                 let hold = self.hold.take();
                 self.after(DRAWN, move |_| drop(hold));
             }
@@ -123,7 +135,10 @@ fn follow(tell: &Sender<Heard>) -> Result<(), Wrong> {
                 }
                 match m.truth()? {
                     true => drop(tell.send(Heard::Sleep)),
-                    false => hold(),
+                    false => {
+                        hold();
+                        let _ = tell.send(Heard::Woke);
+                    }
                 }
             } else if m.says(PROPERTIES, "PropertiesChanged") {
                 again = true;

@@ -1215,7 +1215,11 @@ def lock():
     no_errors()
     # Twice: the second time it waits only if it asked to again.
     pc.run('root:(sleep 0.5; systemctl suspend; sleep 14; systemctl suspend) > /dev/null 2>&1 &')
-    asleep = until(lambda: pc.qmp('query-status')['status'] == 'suspended', 15)
+    # Keys pressed as it goes to sleep are not kept for the password.
+    def typing():
+        pc.keys('x')
+        return pc.qmp('query-status')['status'] == 'suspended'
+    asleep = until(typing, 15)
     if asleep:
         time.sleep(1)
         pc.qmp('system_wakeup')
