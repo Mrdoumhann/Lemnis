@@ -249,9 +249,11 @@ impl Field {
         let theme = page.theme;
         (self.font, self.size) = (theme.text_font, theme.font_size);
         let edge = if used { theme.focus() } else { page.shade(0.4) };
-        page.fill(area, edge);
         let inside = page.shade(0.03);
-        page.fill(Area::new(area.x + 1, area.y + 1, area.width - 2, area.height - 2), inside);
+        let r = (area.height as f64 / 2.0).min(6.0);
+        let image = &mut page.sheet.image;
+        image.round_box(area.x as f64, area.y as f64, area.width as f64, area.height as f64, r, edge);
+        image.round_box(area.x as f64 + 1.0, area.y as f64 + 1.0, area.width as f64 - 2.0, area.height as f64 - 2.0, r - 1.0, inside);
         page.spot(area, spot);
         self.room = area.width - 10;
         let (x, y) = (area.x + 5, area.y + (area.height - lemnis_pixels::font::HEIGHT) / 2);

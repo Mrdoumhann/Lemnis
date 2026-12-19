@@ -843,7 +843,7 @@ impl Lemnis {
         if self.ui.dock_drawn.as_ref().is_some_and(|(was, _)| *was == is) {
             return Ok(());
         }
-        let smooth = self.theme.smooth();
+        let smooth = true;
         let unknown = &self.ui.unknown.get_or_insert_with(|| icon::both(icon::Kind::Any))[smooth as usize];
         let tiles: Vec<dock::Tile> = items
             .iter()
@@ -889,12 +889,9 @@ impl Lemnis {
         if self.ui.shelf_drawn.as_ref().is_some_and(|(was, _)| *was == is) {
             return Ok(());
         }
-        let folder_icon = match self.theme.smooth() {
-            true => icon::draw_smooth(icon::Kind::Files),
-            false => icon::draw(icon::Kind::Files),
-        };
+        let folder_icon = icon::draw_smooth(icon::Kind::Files);
         let cards: Vec<shelf::Card> = is.shown.iter().map(|(app, kept)| match apps.get(*app) {
-            Some(a) => shelf::Card { name: &a.entry.name, icon: a.icon_for(self.theme.smooth()), colour: a.colour, kept: *kept },
+            Some(a) => shelf::Card { name: &a.entry.name, icon: a.icon_for(true), colour: a.colour, kept: *kept },
             None => shelf::Card {
                 name: shelf.folders.get(*app - apps.len()).map_or("", |f| &f.0),
                 icon: &folder_icon,

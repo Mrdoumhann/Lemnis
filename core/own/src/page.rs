@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use lemnis_pixels::{font, mix, sheet, symbol::{self, Symbol}, theme::{Mark, Style, Tone}, Colour, Image, Sheet, Theme};
+use lemnis_pixels::{font, mix, sheet, symbol::{self, Symbol}, theme::{Num, Tone}, Colour, Image, Sheet, Theme};
 use lemnis_words::Words;
 
 use crate::pictures::Picture;
@@ -63,6 +63,8 @@ pub struct Page {
     pub photo: Option<Photo>,
     /// More of them, as the small pictures of files.
     pub photos: Vec<Photo>,
+    /// Where headings were put, from the top: what a page is cut into.
+    pub heads: Vec<i32>,
 }
 
 /// A picture that is not in Lemnis pixels, under the rest of the page.
@@ -78,7 +80,7 @@ impl Page {
     pub fn new(theme: &'static Theme, width: i32, height: i32, at: Option<(i32, i32)>) -> Self {
         let mut sheet = Sheet::new(theme, width, height);
         sheet.image.fill(0, 0, width, height, theme.surface);
-        Self { theme, sheet, width, height, at, spots: Vec::new(), unit: 1.0, photo: None, photos: Vec::new() }
+        Self { theme, sheet, width, height, at, spots: Vec::new(), unit: 1.0, photo: None, photos: Vec::new(), heads: Vec::new() }
     }
 
     pub fn over(&self, area: Area) -> bool {
@@ -104,6 +106,7 @@ impl Page {
 
     /// Of a part of the page, with a line under it.
     pub fn heading(&mut self, text: &str, x: i32, y: i32, room: i32) {
+        self.heads.push(y);
         self.sheet.write(text, x, y, room, false, self.theme.accent);
         let line = self.shade(0.18);
         self.fill(Area::new(x, y + 11, room, 1), line);
@@ -122,26 +125,32 @@ impl Page {
             (_, true) => mix(theme.tone(Tone::Button), theme.text, 0.09),
             _ => theme.tone(Tone::Button),
         };
-        let edge = theme.tone(Tone::ButtonEdge);
+        let edge = if on { theme.accent } else { theme.tone(Tone::ButtonEdge) };
         let image = &mut self.sheet.image;
-        image.fill(x, y, w, h, edge);
-        image.fill(x + 1, y + 1, w - 2, h - 2, inside);
-        if theme.style == Style::Classic && !on {
-            let light = mix(theme.surface, 0xffffff, 0.8);
-            image.fill(x + 1, y + 1, w - 2, 1, light);
-            image.fill(x + 1, y + 1, 1, h - 2, light);
-        }
-        if theme.smooth() {
-            let under = image.at(x - 1, y + h / 2) & 0xff_ffff;
-            image.round_off((x, y, w, h), theme.radius(h) * 0.7, Some(edge), Some(under), true, true);
-        } else if theme.corner > 0 {
-            for (cx, cy) in [(x, y), (x + w - 1, y), (x, y + h - 1), (x + w - 1, y + h - 1)] {
-                image.fill(cx, cy, 1, 1, theme.surface);
-            }
-        }
-        if on && theme.mark == Mark::Handles {
-            image.fill(x, y + h, w, 1, mix(theme.accent, theme.surface, 0.5));
-        }
+        let r = (h as f64 / 2.0).min(theme.radius(h) * 0.7).max(3.0);
+        image.round_box(x as f64, y as f64, w as f64, h as f64, r, edge);
+        image.round_box(x as f64 + 1.0, y as f64 + 1.0, w as f64 - 2.0, h as f64 - 2.0, r - 1.0, inside);
+    }
+
+    /// Words that were put where something is put over them are not seen: they
+    /// would be, as words in ordinary fonts are drawn on top of all.
+    pub fn cover(&mut self, area: Area) {
+        let line = sheet::LINE;
+        self.sheet.words.retain(|w| {
+            let wide = w.room.max(1);
+            w.x >= area.x + area.width || w.x + wide <= area.x || w.y >= area.y + area.height || w.y + line <= area.y
+        });
+    }
+
+    /// What floats above the page: a menu or a list, with a soft shade under.
+    pub fn popup(&mut self, area: Area) {
+        self.cover(area);
+        let (edge, ground) = (self.shade(0.4), self.theme.surface);
+        let Area { x, y, width: w, height: h } = area;
+        let image = &mut self.sheet.image;
+        image.shade(x as f64, y as f64 + 2.0, w as f64, h as f64, 6.0, 8.0, 0.25);
+        image.round_box(x as f64, y as f64, w as f64, h as f64, 6.0, edge);
+        image.round_box(x as f64 + 1.0, y as f64 + 1.0, w as f64 - 2.0, h as f64 - 2.0, 5.0, ground);
     }
 
     /// As wide as its words need; says how wide that is.
@@ -163,6 +172,14 @@ impl Page {
         let area = Area::new(x, y, 18, 16);
         self.raised(area, false);
         self.symbol(symbol, area, self.theme.text);
+        self.spot(area, spot);
+    }
+
+    /// A button that stays pressed while what it shows is on.
+    pub fn symbol_toggle(&mut self, symbol: Symbol, x: i32, y: i32, on: bool, spot: Spot) {
+        let area = Area::new(x, y, 18, 16);
+        self.raised(area, on);
+        self.symbol(symbol, area, if on { self.theme.on } else { self.theme.text });
         self.spot(area, spot);
     }
 
@@ -188,35 +205,39 @@ impl Page {
             self.fill(area, shade);
         }
         self.text(text, x + 4, y + 6, width - 40);
-        let (sx, sy) = (x + width - 30, y + 4);
-        let edge = self.shade(0.5);
-        let inside = if on { self.theme.accent } else { self.shade(0.12) };
-        self.fill(Area::new(sx, sy, 26, 11), edge);
-        self.fill(Area::new(sx + 1, sy + 1, 24, 9), inside);
-        let knob = if on { self.theme.on } else { self.theme.text };
-        self.fill(Area::new(if on { sx + 15 } else { sx + 2 }, sy + 2, 9, 7), knob);
+        let (sx, sy) = (x + width - 30, y + 3);
+        let edge = if on { self.theme.accent } else { self.shade(0.4) };
+        let inside = if on { self.theme.accent } else { self.shade(0.1) };
+        let image = &mut self.sheet.image;
+        image.round_box(sx as f64, sy as f64, 26.0, 12.0, 6.0, edge);
+        image.round_box(sx as f64 + 1.0, sy as f64 + 1.0, 24.0, 10.0, 5.0, inside);
+        let knob = if on { self.theme.on } else { self.theme.dim };
+        image.round_box(if on { sx + 15 } else { sx + 2 } as f64, sy as f64 + 2.0, 8.0, 8.0, 4.0, knob);
         self.spot(area, spot);
     }
 
     /// From 0 to 1; pressed or dragged, `along` says where.
     pub fn slider(&mut self, area: Area, value: f64, spot: Spot) {
         let middle = area.y + area.height / 2;
-        let at = area.x + ((area.width - 6) as f64 * value.clamp(0.0, 1.0)).round() as i32;
-        let (rest, edge) = (self.shade(0.2), self.shade(0.6));
-        self.fill(Area::new(area.x, middle - 1, area.width, 3), rest);
-        self.fill(Area::new(area.x, middle - 1, at - area.x, 3), self.theme.accent);
-        self.fill(Area::new(at, middle - 6, 7, 13), edge);
-        let knob = if self.over(area) { self.theme.accent } else { self.theme.surface };
-        self.fill(Area::new(at + 1, middle - 5, 5, 11), knob);
+        let at = area.x + ((area.width - 10) as f64 * value.clamp(0.0, 1.0)).round() as i32;
+        let (rest, edge) = (self.shade(0.14), self.shade(0.35));
+        let accent = self.theme.accent;
+        let knob = if self.over(area) { mix(self.theme.surface, accent, 0.25) } else { self.theme.surface };
+        let image = &mut self.sheet.image;
+        image.round_box(area.x as f64, (middle - 2) as f64, area.width as f64, 4.0, 2.0, rest);
+        image.round_box(area.x as f64, (middle - 2) as f64, (at - area.x + 5) as f64, 4.0, 2.0, accent);
+        image.round_box(at as f64, (middle - 5) as f64, 10.0, 10.0, 5.0, edge);
+        image.round_box(at as f64 + 1.0, (middle - 4) as f64, 8.0, 8.0, 4.0, knob);
         self.spot(area, spot);
     }
 
     /// Where one writes; in use, with a mark at the end.
     pub fn field(&mut self, text: &str, hint: &str, area: Area, used: bool, spot: Spot) {
         let edge = if used { self.theme.focus() } else { self.shade(0.4) };
-        self.fill(area, edge);
         let inside = self.shade(0.03);
-        self.fill(Area::new(area.x + 1, area.y + 1, area.width - 2, area.height - 2), inside);
+        let r = (area.height as f64 / 2.0).min(6.0);
+        self.sheet.image.round_box(area.x as f64, area.y as f64, area.width as f64, area.height as f64, r, edge);
+        self.sheet.image.round_box(area.x as f64 + 1.0, area.y as f64 + 1.0, area.width as f64 - 2.0, area.height as f64 - 2.0, r - 1.0, inside);
         let y = area.y + (area.height - font::HEIGHT) / 2;
         let room = area.width - 12;
         let was = std::mem::replace(&mut self.sheet.font, self.theme.text_font);
@@ -264,9 +285,20 @@ impl Page {
     /// The ground of one row, for what is written on it after.
     pub fn row(&mut self, area: Area, chosen: bool, spot: Spot) {
         if chosen {
-            let colour = mix(self.theme.surface, self.theme.accent, 0.28);
-            self.fill(area, colour);
-            self.fill(Area::new(area.x, area.y, 2, area.height), self.theme.accent);
+            let (x, y, w, h) = (area.x as f64, area.y as f64, area.width as f64, area.height as f64);
+            match self.theme.n(Num::Select) {
+                // An outline: the accent round the row, the ground as it was.
+                2 => {
+                    self.sheet.image.round_box(x, y, w, h, 4.0, self.theme.accent);
+                    self.sheet.image.round_box(x + 1.5, y + 1.5, w - 3.0, h - 3.0, 3.0, self.theme.surface);
+                }
+                // Filled: the accent itself, and what is written on it in its own colour.
+                3 => self.sheet.image.round_box(x, y, w, h, 4.0, self.theme.accent),
+                n => {
+                    let colour = mix(self.theme.surface, self.theme.accent, if n == 1 { 0.36 } else { 0.2 });
+                    self.sheet.image.round_box(x, y, w, h, 4.0, colour);
+                }
+            }
         } else if self.over(area) {
             let shade = self.shade(0.07);
             self.fill(area, shade);
@@ -274,16 +306,29 @@ impl Page {
         self.spot(area, spot);
     }
 
-    /// Where in a longer list one is, at its right side.
+    /// What is written on a row: the text's colour, or the accent's if the row is filled.
+    pub fn ink(&self, chosen: bool) -> Colour {
+        if chosen && self.theme.n(Num::Select) == 3 { self.theme.on } else { self.theme.text }
+    }
+
+    /// Every second row a little darker, as the theme says (none: stripes 0).
+    pub fn stripe(&mut self, area: Area, index: usize) {
+        let part = self.theme.n(Num::Stripes);
+        if index % 2 == 1 && part > 0 {
+            let colour = mix(self.theme.surface, self.theme.text, part as f32 / 100.0);
+            self.sheet.image.round_box(area.x as f64, area.y as f64, area.width as f64, area.height as f64, 4.0, colour);
+        }
+    }
+
+    /// Where in a longer list one is, at its right side: thin, round, quiet.
     pub fn bar(&mut self, area: Area, first: usize, shown: usize, all: usize) {
         if all <= shown {
             return;
         }
-        let long = (area.height as usize * shown / all).max(8) as i32;
+        let long = (area.height as usize * shown / all).max(10) as i32;
         let at = (area.height - long) as usize * first.min(all - shown) / (all - shown);
-        let (rest, knob) = (self.shade(0.08), self.shade(0.4));
-        self.fill(Area::new(area.x, area.y, 3, area.height), rest);
-        self.fill(Area::new(area.x, area.y + at as i32, 3, long), knob);
+        let knob = mix(self.theme.surface, self.theme.dim, 0.55);
+        self.sheet.image.round_box(area.x as f64, (area.y + at as i32) as f64, 3.0, long as f64, 1.5, knob);
     }
 
     /// Onto the window's own pixels: blue, green, red, and one of no meaning.
@@ -355,4 +400,37 @@ pub fn follow(first: usize, chosen: usize, shown: usize) -> usize {
 pub fn scrolled(first: usize, steps: f64, shown: usize, all: usize) -> usize {
     let most = all.saturating_sub(shown);
     (first as f64 + (steps * 3.0).round()).clamp(0.0, most as f64) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lemnis_pixels::theme::THEMES;
+
+    /// A stripe, a chosen row and the bar, as a theme changed by `change` draws them.
+    fn drawn(change: impl Fn(&mut Theme)) -> Image {
+        let mut theme = THEMES[0].clone();
+        change(&mut theme);
+        let mut page = Page::new(Box::leak(Box::new(theme)), 60, 80, None);
+        page.stripe(Area::new(4, 24, 50, 16), 1);
+        page.row(Area::new(4, 4, 50, 16), true, (0, 0));
+        page.bar(Area::new(56, 0, 3, 80), 2, 5, 20);
+        page.sheet.image.clone()
+    }
+
+    #[test]
+    fn what_a_theme_says_of_rows_and_bars_is_drawn() {
+        let usual = drawn(|_| {});
+        assert!(usual != drawn(|t| t.set_n(Num::Stripes, 0)), "stripes");
+        assert!(usual != drawn(|t| t.set_n(Num::Stripes, 12)), "stripes, more");
+        assert!(usual != drawn(|t| t.set_n(Num::Select, 1)), "a strong choice");
+        assert!(usual != drawn(|t| t.set_n(Num::Select, 2)), "an outline");
+        // Stripes are for every second row only.
+        let mut theme = THEMES[0].clone();
+        theme.set_n(Num::Stripes, 12);
+        let mut page = Page::new(Box::leak(Box::new(theme)), 60, 40, None);
+        let before = page.sheet.image.clone();
+        page.stripe(Area::new(4, 4, 50, 16), 0);
+        assert!(page.sheet.image == before, "an even row stays as it is");
+    }
 }

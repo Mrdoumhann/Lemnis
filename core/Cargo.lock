@@ -972,7 +972,7 @@ name = "lemnis-apps"
 version = "0.1.0"
 dependencies = [
  "lemnis-pixels",
- "resvg",
+ "lemnis-settings",
 ]
 
 [[package]]
@@ -1008,6 +1008,9 @@ dependencies = [
 [[package]]
 name = "lemnis-pixels"
 version = "0.1.0"
+dependencies = [
+ "resvg",
+]
 
 [[package]]
 name = "lemnis-settings"

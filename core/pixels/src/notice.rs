@@ -1,7 +1,7 @@
 //! What an app has to say, on a card at the top right of the screen; and the
 //! sign for a level, as that of the sound, above the dock.
 
-use crate::{font, icon, mix, symbol::{self, Symbol}, theme::{Num, Tone}, Colour, Image, Sheet, Theme};
+use crate::{font, icon, mix, symbol::{self, Symbol}, theme::{Num, Tone}, Image, Sheet, Theme};
 
 const HEAD: i32 = 16;
 const LINE: i32 = 11;
@@ -140,29 +140,20 @@ pub fn draw(theme: &Theme, place: &Place, look: &Look) -> Sheet {
     let width = place.width;
     let mut sheet = Sheet::new(theme, width, place.height);
     let (back, ink, dim) = (theme.tone(Tone::CardBack), theme.tone(Tone::CardText), theme.tone(Tone::CardDim));
-    let head = theme.tone(Tone::CardHead);
+    let edge = match (look.urgent, look.hover.is_some()) {
+        (true, _) => theme.tone(Tone::Urgent),
+        (_, true) => theme.tone(Tone::Chosen),
+        _ => theme.tone(Tone::CardBorder),
+    };
     let image = &mut sheet.image;
-    image.fill(0, 0, width, place.height, theme.tone(Tone::CardBorder));
-    image.fill(1, 1, width - 2, HEAD - 1, head);
-    if look.hover.is_some() {
-        image.fill(0, HEAD, width, place.height - HEAD, theme.tone(Tone::Chosen));
-    }
-    image.fill(1, HEAD, width - 2, place.height - HEAD - 1, back);
-
-    let (tab, on) = if look.urgent { (theme.tone(Tone::Urgent), 0x17141f) } else { (theme.tone(Tone::Tab), theme.on) };
-    let name = font::fit(look.app, 120);
-    let wide = font::width(&name).max(30);
-    image.lean(4, 2, wide + 16, 12, tab);
-    for i in 0..3 {
-        image.lean(wide + 24 + i * 6, 2, 4 - i, 12, tab);
-    }
-    let over = on_head(head);
+    image.fill(0, 0, width, place.height, edge);
+    image.fill(1, 1, width - 2, place.height - 2, back);
     if look.hover == Some(Spot::Close) {
-        image.fill(width - 18, 1, 17, HEAD - 2, mix(head, over, 0.25));
+        image.round_box((width - 18) as f64, 2.0, 15.0, (HEAD - 4) as f64, 5.0, mix(back, ink, 0.12));
     }
-    symbol::draw(image, symbol::CLOSE, width - 13, 4, over);
+    symbol::draw(image, symbol::CLOSE, width - 13, 4, dim);
     image.put(look.icon, 8, HEAD + 6);
-    sheet.write(look.app, 13, 5, wide + 2, false, on);
+    sheet.write(look.app, 8, 5, width - 34, false, dim);
     sheet.write(look.title, TEXT, HEAD + 8, width - TEXT - 8, false, ink);
     for (y, line) in (0..).zip(look.lines.iter().take(LINES)) {
         sheet.write(line, TEXT, HEAD + 20 + y * LINE, width - TEXT - 4, false, dim);
@@ -170,18 +161,13 @@ pub fn draw(theme: &Theme, place: &Place, look: &Look) -> Sheet {
     for (i, words) in look.buttons.iter().enumerate().take(place.buttons) {
         let (x, y, w, h) = place.button(i);
         let over = look.hover == Some(Spot::Button(i));
-        let (ground, ink) = if over { (theme.accent, theme.on) } else { (mix(back, ink, 0.12), ink) };
-        sheet.image.fill(x, y, w, h, mix(back, ink, 0.45));
-        sheet.image.fill(x + 1, y + 1, w - 2, h - 2, ground);
+        let (ground, ink) = if over { (theme.accent, theme.on) } else { (mix(back, ink, 0.08), ink) };
+        sheet.image.round_box(x as f64, y as f64, w as f64, h as f64, 6.0, mix(back, ink, 0.3));
+        sheet.image.round_box(x as f64 + 1.0, y as f64 + 1.0, w as f64 - 2.0, h as f64 - 2.0, 5.0, ground);
         sheet.write(words, x + 4, y + 4, w - 8, true, ink);
     }
     sheet.image.round_all(theme);
     sheet
-}
-
-/// What can be seen on a card's head, whatever its colour.
-fn on_head(head: Colour) -> Colour {
-    if crate::bright(head) > 128.0 { 0x17141f } else { 0xffffff }
 }
 
 pub const LEVEL: (i32, i32) = (176, 26);
@@ -191,23 +177,21 @@ pub fn level(theme: &Theme, sign: Symbol, value: Option<f32>, off: bool, words: 
     let (w, h) = LEVEL;
     let mut sheet = Sheet::new(theme, w, h);
     let image = &mut sheet.image;
-    let head = theme.tone(Tone::CardHead);
-    let ink = on_head(head);
-    image.fill(0, 0, w, h, head);
-    for x in (16..w - 1).step_by(20) {
-        image.fill(x, 1, 1, h - 2, theme.tone(Tone::DockStripe));
-    }
-    image.fill(0, h - 2, w, 2, theme.accent);
+    let (back, ink, dim) = (theme.tone(Tone::CardBack), theme.tone(Tone::CardText), theme.tone(Tone::CardDim));
+    image.fill(0, 0, w, h, theme.tone(Tone::CardBorder));
+    image.fill(1, 1, w - 2, h - 2, back);
     symbol::draw_large(image, sign, 8, 6, 1, ink);
     let Some(value) = value else {
         sheet.write(words, 26, 9, w - 32, false, ink);
+        sheet.image.round_all(theme);
         return sheet;
     };
-    const BLOCKS: i32 = 20;
-    let on = (value.clamp(0.0, 1.0) * BLOCKS as f32).round() as i32;
-    let lit = if off { mix(head, ink, 0.4) } else { mix(theme.accent, ink, 0.15) };
-    for i in 0..BLOCKS {
-        image.fill(26 + i * 6, 8, 4, 9, if i < on { lit } else { mix(head, ink, 0.13) });
+    let track = (26, 10, 116, 6);
+    image.round_box(track.0 as f64, track.1 as f64, track.2 as f64, track.3 as f64, 3.0, mix(back, ink, 0.14));
+    let lit = if off { dim } else { theme.accent };
+    let full = (track.2 as f32 * value.clamp(0.0, 1.0)).round() as i32;
+    if full > 0 {
+        image.round_box(track.0 as f64, track.1 as f64, full.max(6) as f64, track.3 as f64, 3.0, lit);
     }
     sheet.write(words, 147, 9, 27, true, ink);
     sheet.image.round_all(theme);

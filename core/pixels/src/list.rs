@@ -1,7 +1,7 @@
 //! A list to choose from: a few rows on a card, as what to do with the
 //! computer, or what was copied.
 
-use crate::{dock, font, symbol::{self, Symbol}, theme::{Num, Tone}, Image, Sheet, Theme};
+use crate::{font, mix, symbol::{self, Symbol}, theme::{Num, Tone}, Image, Sheet, Theme};
 
 const HEAD: i32 = 20;
 const FOOT: i32 = 16;
@@ -71,18 +71,13 @@ pub(crate) fn card(sheet: &mut Sheet, theme: &Theme, title: &str) -> (u32, u32, 
     let image: &mut Image = &mut sheet.image;
     let (w, h) = (image.width, image.height);
     let (back, ink, dim) = (theme.tone(Tone::CardBack), theme.tone(Tone::CardText), theme.tone(Tone::CardDim));
-    let head = theme.tone(Tone::CardHead);
-    image.fill(0, 0, w, h, theme.tone(Tone::CardBorder));
-    image.fill(1, 1, w - 2, h - 2, head);
-    image.fill(1, HEAD, w - 2, h - HEAD - FOOT - 1, back);
-    dock::strip(image, (1, h - FOOT - 1, w - 2, FOOT), w / 5, theme.tone(Tone::Band), head);
-    let wide = font::width(title).clamp(30, w - 70);
-    let tab = theme.tone(Tone::Tab);
-    image.lean(10, 3, wide + 18, 14, tab);
-    for i in 0..3 {
-        image.lean(10 + wide + 22 + i * 6, 3, 4 - i, 14, tab);
-    }
-    sheet.write(title, 20, 7, wide + 2, false, theme.on);
+    let line = theme.tone(Tone::CardBorder);
+    image.fill(0, 0, w, h, line);
+    image.fill(1, 1, w - 2, h - 2, back);
+    let soft = mix(back, line, 0.55);
+    image.fill(8, HEAD - 1, w - 16, 1, soft);
+    image.fill(8, h - FOOT - 1, w - 16, 1, soft);
+    sheet.write(title, 10, 7, w - 20, false, dim);
     (ink, dim, back)
 }
 
@@ -93,8 +88,7 @@ pub fn draw(theme: &Theme, place: &Place, look: &Look) -> Sheet {
     for (i, row) in look.rows.iter().enumerate().take(place.rows) {
         let y = HEAD + 3 + i as i32 * place.row;
         if look.chosen == Some(i) {
-            sheet.image.fill(4, y, w - 8, place.row, theme.tone(Tone::Selected));
-            sheet.image.fill(4, y, 3, place.row, theme.accent);
+            sheet.image.round_box(4.0, y as f64, (w - 8) as f64, place.row as f64, 5.0, theme.tone(Tone::Selected));
         }
         let mut x = 13;
         if let Some(symbol) = row.symbol {
@@ -107,7 +101,7 @@ pub fn draw(theme: &Theme, place: &Place, look: &Look) -> Sheet {
         sheet.write(&row.text, x, at, w - x - 10 - note, false, ink);
         sheet.write(&row.note, w - 8 - note + 2, at, note, false, dim);
     }
-    sheet.write(look.about, 8, h - 12, w - 16, true, theme.tone(Tone::FootText));
+    sheet.write(look.about, 8, h - 12, w - 16, true, dim);
     sheet.image.round_all(theme);
     sheet
 }

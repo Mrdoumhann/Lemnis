@@ -108,10 +108,9 @@ pub struct Bar {
     pub title: Option<(Picture, i32)>,
 }
 
-/// The zoom a bar is drawn at: smooth ones at the canvas's, in eighths, so
-/// that they stay sharp; those in pixels the card makes larger.
-pub fn zoom_for(theme: &Theme, zoom: f64) -> f64 {
-    if theme.smooth() { ((zoom * 8.0).round() / 8.0).clamp(0.125, 8.0) } else { 1.0 }
+/// The zoom a bar is drawn at: the canvas's, in eighths, so that it stays sharp.
+pub fn zoom_for(_: &Theme, zoom: f64) -> f64 {
+    ((zoom * 8.0).round() / 8.0).clamp(0.125, 8.0)
 }
 
 impl Bar {

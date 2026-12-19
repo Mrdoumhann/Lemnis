@@ -15,7 +15,7 @@ use std::{
 };
 
 /// All there are, and what each is when nothing was chosen.
-pub const NAMES: [(&str, &str); 36] = [
+pub const NAMES: [(&str, &str); 44] = [
     ("canvas-drag", "select"),
     ("corner-top-left", "windows"),
     ("new-width", "app"),
@@ -30,7 +30,8 @@ pub const NAMES: [(&str, &str); 36] = [
     ("wheel-size", "yes"),
     ("grid-snap", "yes"),
     ("guides", "yes"),
-    ("theme", "16-bit"),
+    ("theme", "Lemnis"),
+    ("icons", "Papirus"),
     ("dock", ""),
     ("scale", "1"),
     ("window-key", "super"),
@@ -49,10 +50,17 @@ pub const NAMES: [(&str, &str); 36] = [
     ("tap", "yes"),
     ("clock", "24"),
     ("monitor", ""),
+    ("mode", ""),
     // As Files was left: a list or a grid, and how large.
     ("files-view", "list"),
     ("files-zoom", "48"),
     ("files-columns", "size,changed"),
+    ("files-click", "double"),
+    ("files-thumbs", "yes"),
+    ("files-folders-first", "yes"),
+    ("files-expand", "yes"),
+    ("files-count", "yes"),
+    ("do-not-disturb", "no"),
 ];
 
 pub fn file() -> Option<PathBuf> {

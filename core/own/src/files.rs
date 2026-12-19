@@ -1,9 +1,10 @@
 //! The files: what is in a folder, one line each, and what one does with it.
 
 use std::os::unix::fs::PermissionsExt;
+use crate::net;
 use std::{
     time::Instant,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ffi::OsString,
     fs,
     os::unix::fs::MetadataExt,
@@ -14,17 +15,16 @@ use std::{
 };
 
 use lemnis_apps::App;
-use lemnis_pixels::{font, symbol, theme::Tone, Image};
+use lemnis_pixels::{font, symbol, theme::{Num, Tone}, Image};
 
 use crate::{
     field::{self, Field},
-    page::{follow, scrolled, Area, Page, Spot, ROW},
+    page::{follow, scrolled, Area, Page, Spot},
     places::{self, Goal, Place},
     window::{self, Button, Given, Held, Key, Press, Wake, Want},
     work::{self, Done, Progress, Same, Step, Task, Thrown},
 };
 
-const SIDE: i32 = 104;
 const TOP: i32 = 26;
 const HEAD: i32 = 14;
 const FOOT: i32 = 18;
@@ -56,6 +56,7 @@ const REPLACE: u16 = 20;
 const VIEW: u16 = 21;
 const TAB: u16 = 22;
 const TAB_CLOSE: u16 = 23;
+const TAB_LIST: u16 = 39;
 const SAME: u16 = 24;
 const SAME_ALL: u16 = 25;
 const SEARCH_HOW: u16 = 26;
@@ -71,6 +72,15 @@ const RENAMING_FIELD: u16 = 35;
 const ARCHIVE_KIND: u16 = 36;
 const ARCHIVE_LOCK: u16 = 37;
 const PERMIT_INSIDE: u16 = 38;
+const SIDE_BTN: u16 = 40;
+const SEARCH_BTN: u16 = 41;
+const VIEW_MENU: u16 = 42;
+const MAIN_MENU: u16 = 43;
+const EXPAND: u16 = 44;
+const PREF: u16 = 45;
+const CONNECT: u16 = 46;
+const TOAST_UNDO: u16 = 47;
+const TRASH_EMPTY: u16 = 48;
 
 const ARCHIVE_KINDS: [&str; 3] = [".zip", ".tar.xz", ".7z"];
 
@@ -93,6 +103,8 @@ enum Where {
     Recent,
     Starred,
     Trash,
+    /// The disks and the servers.
+    Other,
 }
 
 impl Where {
@@ -136,6 +148,8 @@ enum Sort {
     Time,
     Kind,
     Owner,
+    Group,
+    Starred,
     Rights,
     Where,
     Used,
@@ -144,15 +158,17 @@ enum Sort {
 
 /// What the list can show beside the names: by what it sorts, its name in
 /// the settings, its title, and how wide it is.
-const COLUMNS: [(Sort, &str, &str, i32); 8] = [
+const COLUMNS: [(Sort, &str, &str, i32); 10] = [
     (Sort::Size, "size", "Size", 52),
-    (Sort::Kind, "kind", "Kind", 64),
+    (Sort::Kind, "kind", "Type", 64),
     (Sort::Owner, "owner", "Owner", 56),
-    (Sort::Rights, "rights", "Who may", 62),
-    (Sort::Where, "where", "Where", 110),
-    (Sort::Time, "changed", "Changed", 96),
-    (Sort::Used, "used", "Used", 96),
-    (Sort::Made, "made", "Made", 96),
+    (Sort::Group, "group", "Group", 56),
+    (Sort::Starred, "starred", "Star", 36),
+    (Sort::Rights, "rights", "Permissions", 78),
+    (Sort::Where, "where", "Location", 110),
+    (Sort::Time, "changed", "Modified", 96),
+    (Sort::Used, "used", "Accessed", 96),
+    (Sort::Made, "made", "Created", 96),
 ];
 
 struct Entry {
@@ -172,9 +188,17 @@ struct Entry {
     items: Option<usize>,
     mode: u32,
     owner: u32,
+    group: u32,
     used: i64,
     made: i64,
     thrown: Option<Thrown>,
+    /// Of a place on the Other Locations page: what it says of itself.
+    note: String,
+    /// Of a disk there that is not mounted yet.
+    device: Option<String>,
+    /// How deep in opened folders it is shown, and the one it is in.
+    depth: usize,
+    parent: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -183,7 +207,6 @@ enum Act {
     Cut,
     Copy,
     Paste,
-    CopyPath,
     Rename,
     NewFolder,
     Trash,
@@ -191,8 +214,6 @@ enum Act {
     Restore,
     EmptyTrash,
     OpenWith,
-    /// Of those that open it.
-    In(usize),
     Terminal,
     /// Of the field written in.
     FieldCut,
@@ -219,6 +240,38 @@ enum Act {
     PlaceRemove,
     /// So many steps.
     Back(usize),
+    /// To the tab of this number.
+    TabTo(usize),
+    /// The tab in use, in a window of its own.
+    TabOut,
+    /// A program from the scripts folder, run on what is chosen.
+    Script(usize),
+    /// The list of them.
+    ScriptsMenu,
+    /// A disk on the Other Locations page.
+    Unmount,
+    ForgetServer,
+    /// Asks for the address of a server.
+    Server,
+    NewAppWindow,
+    /// Of a folder in the path bar.
+    CrumbTab,
+    CrumbWindow,
+    CrumbProps,
+    Reload,
+    StarHere,
+    UnbookmarkHere,
+    CopyLocation,
+    TabsMenu,
+    Preferences,
+    Shortcuts,
+    About,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    SortBy(Sort, bool),
+    Columns,
+    ScriptsFolder,
     Ahead(usize),
     Undo,
     Redo,
@@ -241,14 +294,58 @@ enum Act {
     SameTab,
     TabLeft,
     TabRight,
-    /// Open with an app chosen from all.
-    Pick,
     MoveTo,
     CopyTo,
     Link,
     PasteLink,
     PasteInto,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Panel {
+    Preferences,
+    Shortcuts,
+    About,
+}
+
+/// What GNOME Files lists as its keys.
+const KEYS: &[(&str, &str)] = &[
+    ("Actions", ""),
+    ("Open", "Return  Ctrl+O"), ("Open in New Tab", "Ctrl+Return"), ("Open in New Window", "Shift+Return"),
+    ("Open Item Location (Search and Recent Only)", "Alt+Ctrl+O"), ("Open Context Menu", "Shift+F10"),
+    ("Open Current Directory in Console", "Ctrl+."), ("Create Folder", "Ctrl+Shift+N"),
+    ("Cut", "Ctrl+X"), ("Copy", "Ctrl+C"), ("Paste", "Ctrl+V"), ("Rename", "F2"), ("Undo", "Ctrl+Z"), ("Redo", "Ctrl+Shift+Z"),
+    ("Move to Trash", "Delete"), ("Delete Permanently", "Shift+Delete"),
+    ("Create Link to Copied Item", "Ctrl+M"), ("Create Link to Selected Item", "Ctrl+Shift+M"),
+    ("Show Item Properties", "Ctrl+I  Alt+Return"), ("Bookmark Current Location", "Ctrl+D"),
+    ("View", ""),
+    ("Zoom In", "Ctrl++"), ("Zoom Out", "Ctrl+-"), ("Reset Zoom", "Ctrl+0"), ("List View", "Ctrl+1"), ("Grid View", "Ctrl+2"),
+    ("Refresh View", "F5  Ctrl+R"), ("Expand Folder", "Right"), ("Collapse Folder", "Left"),
+    ("Show/Hide Hidden Files", "Ctrl+H"), ("Show/Hide Sidebar", "F9"),
+    ("Select", ""),
+    ("Select All", "Ctrl+A"), ("Invert Selection", "Ctrl+Shift+I"), ("Select Items Matching", "Ctrl+S"),
+    ("Navigation", ""),
+    ("Go Back", "Alt+Left"), ("Go Forward", "Alt+Right"), ("Go Up", "Alt+Up"), ("Go Down", "Alt+Down"),
+    ("Go to Home Folder", "Alt+Home"), ("Enter Location", "Ctrl+L"),
+    ("Location Bar With Root Location", "/"), ("Location Bar With Home Location", "~"),
+    ("Search", ""),
+    ("Search Everywhere", "Ctrl+Shift+F"), ("Search Current Folder", "Ctrl+F"),
+    ("Windows & Tabs", ""),
+    ("New Window", "Ctrl+N"), ("New Tab", "Ctrl+T"), ("Close Window or Tab", "Ctrl+W"), ("Restore Closed Tab", "Ctrl+Shift+T"),
+    ("Go to Previous Tab", "Ctrl+Page Up"), ("Go to Next Tab", "Ctrl+Page Down"), ("Open Tab", "Alt+1…9"),
+    ("App", ""),
+    ("Show Preferences", "Ctrl+,"), ("Shortcuts", "Ctrl+?"), ("Quit", "Ctrl+Q"),
+];
+
+/// What Preferences holds: the setting, its name there, and its two words when
+/// it is not a switch.
+const PREFERENCES: [(&str, &str, Option<(&str, &str)>); 5] = [
+    ("files-folders-first", "Sort Folders Before Files", None),
+    ("files-expand", "Expandable Folders in List View", None),
+    ("files-click", "Action to Open Items", Some(("single", "Single-Click"))),
+    ("files-thumbs", "Show Thumbnails", None),
+    ("files-count", "Count Number of Files in Folders", None),
+];
 
 enum Writing {
     Rename(PathBuf),
@@ -264,12 +361,20 @@ enum Writing {
     Bookmark(usize),
     NewFolder,
     Path,
+    /// An address of a server, to connect to.
+    Server,
+    /// Who to connect as, to the server written.
+    NetUser(String),
+    /// And the password, for that user.
+    NetPassword(String, String),
 }
 
 enum Found {
     Work(Done),
     Disks(Vec<Place>),
     Opened(Result<(), String>),
+    /// A server mounted, or why not.
+    Connected(Result<PathBuf, String>),
     Apps(Vec<App>),
     /// Found deeper, for that search.
     Deep(u64, Vec<Entry>, bool),
@@ -505,6 +610,8 @@ pub struct Files {
     archive_locked: bool,
     /// The work going on, to be asked again with a password.
     task: Option<Task>,
+    /// What was done, said for a few seconds, with a way to undo it.
+    toast: Option<(String, Instant)>,
     renaming: Option<Renaming>,
     templates: Vec<PathBuf>,
     /// Chosen with the mouse in a box: where it began and where it is.
@@ -560,12 +667,28 @@ pub struct Files {
     from: usize,
     first: usize,
     rows: usize,
+    /// As the theme says: the height of a row of the list, the space between rows, the width of the side.
+    row_h: i32,
+    row_gap: i32,
+    side_w: i32,
     sort: Sort,
     down: bool,
     hidden: bool,
     search: Field,
     /// The search is where keys go.
     searching: bool,
+    /// The search field is where the path bar is.
+    search_open: bool,
+    /// Folders opened in place in the list.
+    expanded: HashSet<PathBuf>,
+    /// The folder of the path bar that a menu is for.
+    crumb: Option<PathBuf>,
+    /// A window of its own over the files: preferences, the keys, what this is.
+    panel: Option<Panel>,
+    panel_first: usize,
+    expandable: bool,
+    folders_first: bool,
+    counts: bool,
     writing: Option<(Writing, Field)>,
     menu: Option<((i32, i32), Vec<(Act, String)>)>,
     menu_at: (i32, i32),
@@ -585,6 +708,17 @@ pub struct Files {
     held: Option<(f64, f64)>,
     /// What the mouse takes along.
     dragged: Vec<PathBuf>,
+    /// The keys held as a drop came: Ctrl copies, Shift moves, Alt links.
+    drop_keys: Held,
+    /// What is free on the disk of the folder, as it was read.
+    free: Option<u64>,
+    /// Of a sound or a video in Properties: its length, artist…, read once.
+    media: Option<(PathBuf, Vec<(String, String)>)>,
+    /// From the settings: one click opens; pictures are shown small.
+    single: bool,
+    thumbnails: bool,
+    /// Work that waits for the one in hand.
+    later: Vec<Task>,
     /// Only the one pressed stays chosen, if it is let go there.
     only: Option<usize>,
     wants: Vec<Want>,
@@ -603,7 +737,7 @@ impl Files {
         let mut files = Self {
             columns: vec![Sort::Size, Sort::Time],
             work_began: Instant::now(),
-            archive_kind: 0, archive_locked: false, task: None,
+            archive_kind: 0, archive_locked: false, task: None, toast: None,
             renaming: None,
             templates: Vec::new(), band: None, band_kept: HashSet::new(), page_width: 0,
             props: None, props_count: 0, picker: None,
@@ -615,11 +749,11 @@ impl Files {
             view: View::List, zoom: 2, across: 1, thumbs: crate::thumbs::Thumbs::new(wake.clone()),
             choosing: None,
             here: Where::Folder(here), before: Vec::new(), after: Vec::new(), all: Vec::new(),
-            shown: Vec::new(), chosen: HashSet::new(), at: 0, from: 0, first: 0, rows: 1,
-            sort: Sort::Name, down: false, hidden: false, search: Field::default(), searching: false, writing: None,
+            shown: Vec::new(), chosen: HashSet::new(), at: 0, from: 0, first: 0, rows: 1, row_h: 18, row_gap: 0, side_w: 128,
+            sort: Sort::Name, down: false, hidden: false, search: Field::default(), searching: false, search_open: false, expanded: HashSet::new(), crumb: None, panel: None, panel_first: 0, expandable: true, folders_first: true, counts: true, writing: None,
             menu_at: (0, 0), apps: Vec::new(), app_places: lemnis_apps::Places::from_env(), menu: None, asked: None, trouble: String::new(), work: None, places: places::all(&[]),
             disks: Vec::new(), disks_stamp: String::new(), stamp: None,
-            awaited: if is_folder { Vec::new() } else { vec![given] }, held: None, dragged: Vec::new(),
+            awaited: if is_folder { Vec::new() } else { vec![given] }, held: None, dragged: Vec::new(), drop_keys: Held::default(), free: None, media: None, single: false, thumbnails: true, later: Vec::new(),
             only: None, wants: Vec::new(), tell, found, wake,
         };
         files.as_left();
@@ -827,7 +961,12 @@ impl Files {
     }
 
     fn side(&self) -> i32 {
-        if self.side_shown { SIDE } else { 0 }
+        if self.side_shown { self.side_w } else { 0 }
+    }
+
+    /// How far one row of the list is from the next.
+    fn pitch(&self) -> i32 {
+        self.row_h + self.row_gap
     }
 
     fn name_of(there: &Where) -> String {
@@ -837,6 +976,7 @@ impl Files {
             Where::Recent => "Recent".into(),
             Where::Starred => "Starred".into(),
             Where::Trash => "Trash".into(),
+            Where::Other => "Other Locations".into(),
         }
     }
 
@@ -847,6 +987,7 @@ impl Files {
 
     fn read(&mut self) {
         let used = self.used();
+        self.free = self.folder().and_then(free_space).map(|f| f.0);
         let deep: Vec<Entry> = std::mem::take(&mut self.all).into_iter().filter(|e| e.deep).collect();
         self.stamp = self.changed();
         let mut trouble = None;
@@ -859,16 +1000,17 @@ impl Files {
                     folder: meta.is_ok_and(|m| m.is_dir()), link: false, size,
                     time: t.when.get(..16).unwrap_or_default().replace('T', " "),
                     stamp: t.when.bytes().filter(u8::is_ascii_digit).fold(0, |n, b| n * 10 + (b - b'0') as i64),
-                    mtime: 0, thrown: Some(t), deep: false, items: None, mode: 0, owner: 0, used: 0, made: 0,
+                    mtime: 0, thrown: Some(t), deep: false, items: None, mode: 0, owner: 0, group: 0, used: 0, made: 0, note: String::new(), device: None, depth: 0, parent: None,
                 }
             }).collect(),
             Where::Recent => places::recent().into_iter().filter_map(|(path, used)| {
                 let mut entry = entry_of(path)?;
                 entry.stamp = used;
-                entry.time = time_of(used);
+                entry.time = short_time(used);
                 Some(entry)
             }).collect(),
             Where::Starred => self.starred.iter().filter_map(|p| entry_of(p.clone())).collect(),
+            Where::Other => self.other_places(),
             Where::Folder(path) => match fs::read_dir(path) {
                 Ok(all) => all.flatten().filter_map(|e| entry_of(e.path())).map(|mut e| {
                     if e.folder {
@@ -885,8 +1027,56 @@ impl Files {
         if let Some(trouble) = trouble {
             self.trouble = trouble;
         }
+        if matches!(self.here, Where::Folder(_)) && !self.expanded.is_empty() {
+            let mut at = 0;
+            while at < self.all.len() {
+                let entry = &self.all[at];
+                if entry.folder && self.expanded.contains(&entry.path) {
+                    let (folder, depth) = (entry.path.clone(), entry.depth + 1);
+                    let kids: Vec<Entry> = fs::read_dir(&folder).into_iter().flatten().flatten().filter_map(|e| entry_of(e.path())).map(|mut e| {
+                        e.depth = depth;
+                        e.parent = Some(folder.clone());
+                        if e.folder {
+                            e.items = fs::read_dir(&e.path).ok().map(|r| r.filter(|f| f.as_ref().is_ok_and(|f| !f.file_name().as_encoded_bytes().starts_with(b"."))).count());
+                        }
+                        e
+                    }).collect();
+                    self.all.extend(kids);
+                }
+                at += 1;
+            }
+        }
         self.all.extend(deep);
         self.arrange_around(used);
+    }
+
+    /// What the Other Locations page lists: this computer, its disks.
+    fn other_places(&self) -> Vec<Entry> {
+        let one = |name: String, path: PathBuf, note: String, device: Option<String>| Entry {
+            path, name, folder: true, link: false, size: 0, time: String::new(), stamp: 0, mtime: 0, deep: false, items: None,
+            mode: 0, owner: 0, group: 0, used: 0, made: 0, thrown: None, note, device, depth: 0, parent: None,
+        };
+        let free = |p: &Path| free_space(p).map(|(free, all)| format!("{} available / {} total", sized(free), sized(all))).unwrap_or_default();
+        let mut all = vec![one("Computer".into(), "/".into(), free(Path::new("/")), None)];
+        let open = net::mounted();
+        for (shown, mount) in &open {
+            let name = net::parse(shown).map_or_else(|_| shown.clone(), |a| a.short());
+            all.push(one(name, mount.clone(), shown.clone(), Some(format!("net:{}", mount.display()))));
+        }
+        let bare = |s: &str| net::parse(s).map(|a| net::Address { user: String::new(), ..a }.shown()).unwrap_or_else(|_| s.to_string());
+        let open_bare: Vec<String> = open.iter().map(|(o, _)| bare(o)).collect();
+        for shown in net::recent().into_iter().filter(|r| !open_bare.contains(r)) {
+            let name = net::parse(&shown).map_or_else(|_| shown.clone(), |a| a.short());
+            all.push(one(name, PathBuf::new(), format!("{shown}   Not connected"), Some(format!("connect:{shown}"))));
+        }
+        for disk in &self.disks {
+            match &disk.goal {
+                Goal::Folder(path) => all.push(one(disk.name.clone(), path.clone(), free(path), disk.device.clone())),
+                Goal::Closed(device) => all.push(one(disk.name.clone(), PathBuf::new(), "Not mounted".into(), Some(device.clone()))),
+                _ => {}
+            }
+        }
+        all
     }
 
     fn used(&self) -> Option<PathBuf> {
@@ -903,6 +1093,7 @@ impl Files {
         let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs() as i64);
         let all = &self.all;
         let mut shown: Vec<usize> = (0..all.len())
+            .filter(|i| all[*i].depth == 0 || self.view == View::List && self.search.text.is_empty())
             .filter(|i| self.hidden || !all[*i].name.starts_with('.') || all[*i].thrown.is_some())
             .filter(|i| all[*i].deep || all[*i].name.to_lowercase().contains(&searched))
             .filter(|i| searched.is_empty() || self.how.when == 0 || all[*i].mtime >= now - WHEN[self.how.when].1)
@@ -920,6 +1111,8 @@ impl Files {
             Sort::Time => shown.sort_by_key(|i| all[*i].stamp),
             Sort::Kind => shown.sort_by_key(|i| KINDS[kind_of(&all[*i])]),
             Sort::Owner => shown.sort_by_cached_key(|i| user_name(all[*i].owner)),
+            Sort::Group => shown.sort_by_cached_key(|i| group_name(all[*i].group)),
+            Sort::Starred => shown.sort_by_key(|i| !self.starred.contains(&all[*i].path)),
             Sort::Rights => shown.sort_by_key(|i| all[*i].mode & 0o777),
             Sort::Where => shown.sort_by_cached_key(|i| all[*i].path.parent().map(Path::to_path_buf)),
             Sort::Used => shown.sort_by_key(|i| all[*i].used),
@@ -928,7 +1121,31 @@ impl Files {
         if self.down {
             shown.reverse();
         }
-        shown.sort_by_key(|i| !all[*i].folder);
+        if self.folders_first {
+            shown.sort_by_key(|i| !all[*i].folder);
+        }
+        // What is inside an opened folder comes after it.
+        if shown.iter().any(|i| all[*i].depth > 0) {
+            let mut under: HashMap<&PathBuf, Vec<usize>> = HashMap::new();
+            let mut roots = Vec::new();
+            for i in shown {
+                match &all[i].parent {
+                    Some(parent) if all[i].depth > 0 => under.entry(parent).or_default().push(i),
+                    _ => roots.push(i),
+                }
+            }
+            fn walk(i: usize, all: &[Entry], under: &HashMap<&PathBuf, Vec<usize>>, out: &mut Vec<usize>) {
+                out.push(i);
+                for kid in under.get(&all[i].path).into_iter().flatten() {
+                    walk(*kid, all, under, out);
+                }
+            }
+            let mut out = Vec::new();
+            for root in roots {
+                walk(root, all, &under, &mut out);
+            }
+            shown = out;
+        }
         self.shown = shown;
         let there: HashSet<&PathBuf> = self.shown.iter().map(|i| &self.all[*i].path).collect();
         self.chosen.retain(|p| there.contains(p));
@@ -986,6 +1203,8 @@ impl Files {
         self.chosen.clear();
         self.search = Field::default();
         self.searching = false;
+        self.search_open = false;
+        self.expanded.clear();
         self.trouble.clear();
         self.writing = None;
         (self.at, self.from, self.first) = (0, 0, 0);
@@ -1151,6 +1370,13 @@ impl Files {
             return;
         }
         let path = entry.path.clone();
+        if let (Some(address), true) = (entry.device.as_deref().and_then(|d| d.strip_prefix("connect:")).map(String::from), path.as_os_str().is_empty()) {
+            return self.connect_to(&address);
+        }
+        if let (Some(device), true) = (entry.device.clone(), path.as_os_str().is_empty()) {
+            self.beside(move || Found::Opened(places::udisks("mount", &device)));
+            return;
+        }
         if entry.folder {
             return self.go(Where::Folder(path));
         }
@@ -1203,7 +1429,11 @@ impl Files {
 
     fn work(&mut self, task: Task) {
         if self.work.is_some() {
-            self.trouble = "The one before is not done yet".into();
+            if self.undoing.is_some() || self.later.len() >= 8 {
+                self.trouble = "The one before is not done yet".into();
+            } else {
+                self.later.push(task);
+            }
             return;
         }
         self.trouble.clear();
@@ -1221,7 +1451,7 @@ impl Files {
         let in_trash = self.here == Where::Trash;
         let many = match chosen.len() {
             1 => format!("“{}”", self.all_chosen()[0].name),
-            n => format!("{n} things"),
+            n => format!("{n} Selected Items"),
         };
         match act {
             Act::Open if self.choosing.is_some() => self.accept(),
@@ -1230,25 +1460,10 @@ impl Files {
                     self.open(row);
                 }
             }
-            Act::OpenWith if some => {
-                let kinds = lemnis_apps::kinds(&chosen[0], &self.app_places);
-                let all = lemnis_apps::openers(&self.apps, &self.app_places, &kinds);
-                let mut all: Vec<_> = all.into_iter().take(10).map(|i| (Act::In(i), self.apps[i].entry.name.clone())).collect();
-                all.push((Act::Pick, "Another app…".into()));
-                self.menu = Some((self.menu_at, all));
-            }
-            Act::In(i) => {
-                let id = self.apps[i].entry.id.clone();
-                self.open_in(Some(&id), &chosen);
-            }
+            Act::OpenWith if some => self.picker = Some(Picker { files: chosen, search: Field::default(), always: false, first: 0 }),
             Act::Copy | Act::Cut if some && !in_trash => {
                 let word = if act == Act::Cut { "cut" } else { "copy" };
                 self.wants.push(Want::Copy(given(&chosen, word)));
-            }
-            Act::CopyPath if some => {
-                let all: Vec<_> = chosen.iter().map(|p| p.to_string_lossy()).collect();
-                let text = all.join("\n").into_bytes();
-                self.wants.push(Want::Copy(window::TEXT.iter().map(|k| (*k, text.clone())).collect()));
             }
             Act::Paste if self.folder().is_some() => self.wants.push(Want::Paste),
             Act::Rename if chosen.len() > 1 && !in_trash => {
@@ -1265,16 +1480,16 @@ impl Files {
                 }
                 self.writing = Some((Writing::Rename(chosen[0].clone()), field));
             }
-            Act::NewFolder if self.folder().is_some() => self.writing = Some((Writing::NewFolder, Field::new("New folder"))),
+            Act::NewFolder if self.folder().is_some() => self.writing = Some((Writing::NewFolder, Field::new("Untitled Folder"))),
             Act::Trash if some && !in_trash => self.work(Task::Trash(chosen)),
             Act::Erase if some && in_trash => {
-                self.asked = Some((format!("Erase {many} for good?"), Task::EraseThrown(thrown())));
+                self.asked = Some((format!("Permanently Delete {many}?"), Task::EraseThrown(thrown())));
             }
-            Act::Erase if some => self.asked = Some((format!("Erase {many} for good?"), Task::Erase(chosen))),
+            Act::Erase if some => self.asked = Some((format!("Permanently Delete {many}?"), Task::Erase(chosen))),
             Act::Restore if some && in_trash => self.work(Task::Restore(thrown())),
             Act::EmptyTrash if in_trash && !self.all.is_empty() => {
                 let all = self.all.iter().filter_map(|e| e.thrown.clone()).collect();
-                self.asked = Some((format!("Erase all {} for good?", self.all.len()), Task::EraseThrown(all)));
+                self.asked = Some(("Empty Trash? All items in the Trash will be permanently deleted".into(), Task::EraseThrown(all)));
             }
             Act::Terminal => {
                 let Some(folder) = self.folder().map(Path::to_path_buf) else { return };
@@ -1361,7 +1576,6 @@ impl Files {
                 }
                 self.keep_bookmarks(&all);
             }
-            Act::Pick if some => self.picker = Some(Picker { files: chosen, search: Field::default(), always: false, first: 0 }),
             Act::Properties => {
                 let paths = if some { chosen } else { self.folder().map(Path::to_path_buf).into_iter().collect() };
                 if !paths.is_empty() {
@@ -1382,13 +1596,13 @@ impl Files {
                 let mut all: Vec<(Act, String)> = self.templates.iter().enumerate().take(14).map(|(i, p)| {
                     (Act::Template(i), p.file_stem().unwrap_or_default().to_string_lossy().into_owned())
                 }).collect();
-                all.push((Act::Template(usize::MAX), "Empty file".into()));
+                all.push((Act::Template(usize::MAX), "Empty Text File".into()));
                 self.menu = Some((self.menu_at, all));
             }
             Act::Template(i) => {
                 let Some(here) = self.folder().map(Path::to_path_buf) else { return };
                 let template = self.templates.get(i).cloned();
-                let name = template.as_ref().and_then(|t| t.file_name()).map_or_else(|| "New file".into(), |n| n.to_os_string());
+                let name = template.as_ref().and_then(|t| t.file_name()).map_or_else(|| "Untitled Document".into(), |n| n.to_os_string());
                 let path = work::free_name(&here, &name);
                 let made = match &template {
                     Some(t) => fs::copy(t, &path).map(|_| ()),
@@ -1437,7 +1651,7 @@ impl Files {
                 }
             }
             Act::FolderFor if some && self.folder().is_some() => {
-                self.writing = Some((Writing::FolderFor(chosen), Field::new("New folder")));
+                self.writing = Some((Writing::FolderFor(chosen), Field::new("Untitled Folder")));
             }
             Act::Run if chosen.len() == 1 => {
                 let program = chosen[0].clone();
@@ -1470,6 +1684,95 @@ impl Files {
             Act::SameTab => self.new_tab(self.here.clone()),
             Act::TabLeft => self.move_tab(-1),
             Act::TabRight => self.move_tab(1),
+            Act::TabTo(i) => self.to_tab(i),
+            Act::CrumbTab | Act::CrumbWindow | Act::CrumbProps => {
+                let Some(path) = self.crumb.take() else { return };
+                match act {
+                    Act::CrumbTab => self.new_tab(Where::Folder(path)),
+                    Act::CrumbWindow => self.window_for(&path),
+                    _ => self.properties(vec![path]),
+                }
+            }
+            Act::Reload => self.read(),
+            Act::StarHere => {
+                if let Some(here) = self.folder().map(Path::to_path_buf) {
+                    self.star(&[here]);
+                }
+            }
+            Act::UnbookmarkHere => {
+                let here = self.folder().map(Path::to_path_buf);
+                if let Some(i) = self.places.iter().position(|p| p.kept.is_some() && Some(&p.goal) == here.clone().map(Goal::Folder).as_ref()) {
+                    self.place_at = i;
+                    self.act(Act::PlaceRemove);
+                }
+            }
+            Act::CopyLocation => {
+                if let Some(here) = self.folder() {
+                    let text = here.to_string_lossy().into_owned().into_bytes();
+                    self.wants.push(Want::Copy(window::TEXT.iter().map(|k| (*k, text.clone())).collect()));
+                }
+            }
+            Act::NewAppWindow => {
+                let folder = self.folder().map(Path::to_path_buf).unwrap_or_else(places::home);
+                self.window_for(&folder);
+            }
+            Act::TabsMenu => {
+                self.keep_tab();
+                let all = (0..self.tabs.len())
+                    .map(|n| (Act::TabTo(n), format!("{}{}", if n == self.tab { "• " } else { "  " }, Self::name_of(&self.tabs[n].here))))
+                    .collect();
+                self.menu = Some((self.menu_at, all));
+            }
+            Act::Preferences => self.panel = Some(Panel::Preferences),
+            Act::Shortcuts => (self.panel, self.panel_first) = (Some(Panel::Shortcuts), 0),
+            Act::About => self.panel = Some(Panel::About),
+            Act::ZoomIn => self.zoom_by(1),
+            Act::ZoomOut => self.zoom_by(-1),
+            Act::ZoomReset => self.zoom_by(2 - self.zoom as isize),
+            Act::SortBy(sort, down) => {
+                (self.sort, self.down) = (sort, down);
+                self.arrange();
+            }
+            Act::Columns => self.column_menu(self.menu_at),
+            Act::Unmount => {
+                if let Some(device) = self.all_chosen().first().and_then(|e| e.device.clone()) {
+                    self.beside(move || Found::Opened(places::udisks("unmount", &device)));
+                }
+            }
+            Act::ForgetServer => {
+                if let Some(address) = self.all_chosen().first().and_then(|e| e.device.as_deref()?.strip_prefix("connect:").map(String::from)) {
+                    net::forget(&address);
+                    self.read();
+                }
+            }
+            Act::Server => self.writing = Some((Writing::Server, Field::new(""))),
+            Act::ScriptsMenu => {
+                let mut all: Vec<(Act, String)> = scripts().into_iter().enumerate().map(|(i, (name, _))| (Act::Script(i), name)).collect();
+                all.push((Act::ScriptsFolder, "Open Scripts Folder".into()));
+                self.menu = Some((self.menu_at, all));
+            }
+            Act::ScriptsFolder => {
+                let share = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| places::home().join(".local/share"));
+                let folder = share.join("nautilus/scripts");
+                let folder = if folder.is_dir() { folder } else { share.join("lemnis/scripts") };
+                let _ = fs::create_dir_all(&folder);
+                self.new_tab(Where::Folder(folder));
+            }
+            Act::Script(i) if some => {
+                if let Some((_, program)) = scripts().into_iter().nth(i) {
+                    let here = self.folder().map(Path::to_path_buf);
+                    let with: Vec<OsString> = chosen.iter().map(|p| p.as_os_str().into()).collect();
+                    self.start(&program.to_string_lossy(), &with, here.as_deref());
+                }
+            }
+            Act::TabOut => {
+                if let Where::Folder(folder) = self.here.clone() {
+                    if self.tabs.len() > 1 {
+                        self.close_tab(self.tab);
+                        self.window_for(&folder);
+                    }
+                }
+            }
             Act::Undo => self.undo_last(false),
             Act::Redo => self.undo_last(true),
             Act::MoveTo | Act::CopyTo if some => self.to_elsewhere(act == Act::MoveTo, chosen),
@@ -1570,12 +1873,17 @@ impl Files {
     /// A short question with a field, over the list.
     fn draw_asking(&mut self, page: &mut Page) {
         let label = match &self.writing {
-            Some((Writing::NewFolder, _)) => "A new folder, called",
-            Some((Writing::FolderFor(_), _)) => "Into a new folder, called",
-            Some((Writing::Matching, _)) => "Choose those called, as *.jpg",
-            Some((Writing::Compress(_), _)) => "Into an archive called",
-            Some((Writing::Password(Task::Extract { .. }), _)) => "It is locked. Its password",
-            Some((Writing::Password(_), _)) => "Lock it with the password",
+            Some((Writing::NewFolder, _)) => "New Folder: Folder Name",
+            Some((Writing::Rename(path), _)) if path.is_dir() => "Rename Folder: Folder Name",
+            Some((Writing::Rename(_), _)) => "Rename File: File Name",
+            Some((Writing::FolderFor(_), _)) => "New Folder with Selection: Folder Name",
+            Some((Writing::Matching, _)) => "Select Items Matching: Pattern, example *.jpg",
+            Some((Writing::Compress(_), _)) => "Compress Files and Folders: Archive Name",
+            Some((Writing::Server, _)) => "Connect to Server: Server Address",
+            Some((Writing::NetUser(_), _)) => "Connect to Server: User Name (empty for none)",
+            Some((Writing::NetPassword(..), _)) => "Connect to Server: Password",
+            Some((Writing::Password(Task::Extract { .. }), _)) => "Password",
+            Some((Writing::Password(_), _)) => "Password",
             _ => return,
         };
         let compress = matches!(self.writing, Some((Writing::Compress(_), _)));
@@ -1596,6 +1904,7 @@ impl Files {
             };
             let Some((_, field)) = &mut self.writing else { return };
             let (ground, edge) = (page.theme.surface, page.shade(0.5));
+            page.cover(area);
             page.fill(area, edge);
             page.fill(Area::new(area.x + 1, area.y + 1, area.width - 2, area.height - 2), ground);
             page.dim(label, area.x + 6, area.y + 6, area.width - 12);
@@ -1605,6 +1914,7 @@ impl Files {
         }
         let Some((_, field)) = &mut self.writing else { return };
         let (ground, edge) = (page.theme.surface, page.shade(0.5));
+        page.cover(area);
         page.fill(area, edge);
         page.fill(Area::new(area.x + 1, area.y + 1, area.width - 2, area.height - 2), ground);
         page.dim(label, area.x + 6, area.y + 6, area.width - 12);
@@ -1616,7 +1926,7 @@ impl Files {
         let n = index.checked_sub(self.first).filter(|n| *n < self.rows)?;
         let x = self.side() + 1;
         Some(match self.view {
-            View::List => Area::new(x, self.top() + HEAD + n as i32 * ROW, self.page_width - x - 5, ROW),
+            View::List => Area::new(x, self.top() + HEAD + n as i32 * self.pitch(), self.page_width - x - 5, self.row_h),
             View::Grid => {
                 let (w, h) = self.cell();
                 Area::new(x + 6 + (n % self.across) as i32 * w, self.top() + 4 + (n / self.across) as i32 * h, w - 4, h - 4)
@@ -1650,30 +1960,31 @@ impl Files {
         let folders = path.is_dir() && there.is_dir();
         let x = self.side() + 8;
         let width = page.width - x - 8;
-        let area = Area::new(x, page.height - self.foot() - 50, width, 46);
+        let area = Area::new(x, page.height - self.foot() - 62, width, 58);
         page.spot(Area::new(0, 0, page.width, page.height), (ELSEWHERE, 0));
-        let (edge, ground, shadow) = (page.shade(0.6), page.theme.surface, page.shade(0.35));
-        page.fill(Area::new(area.x + 2, area.y + 2, area.width, area.height), shadow);
-        page.fill(area, edge);
-        page.fill(Area::new(area.x + 1, area.y + 1, area.width - 2, area.height - 2), ground);
+        page.popup(area);
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let kind = if folders { "A folder" } else { "One" };
-        page.text(&format!("{kind} called “{name}” is there already"), area.x + 8, area.y + 7, area.width - 16);
+        let there_in = path.parent().and_then(|_| conflict.to.file_name()).map_or_else(|| "/".into(), |n| n.to_string_lossy().into_owned());
+        let (what, same) = if folders { ("folder", "A folder with the same name") } else { ("file", "Another file with the same name") };
+        let title = if folders { format!("Merge folder “{name}”?") } else { format!("Replace file “{name}”?") };
+        page.text(&title, area.x + 8, area.y + 7, area.width - 16);
+        page.dim(&format!("{same} already exists in “{there_in}”."), area.x + 8, area.y + 21, area.width - 16);
+        let _ = what;
         let mut at = area.x + 8;
-        let mut buttons = vec![("Replace", Same::Replace), ("Skip", Same::Skip), ("Keep both", Same::Both)];
+        let mut buttons = vec![("Replace", Same::Replace), ("Skip", Same::Skip), ("Rename", Same::Both)];
         if folders {
             buttons.insert(0, ("Merge", Same::Merge));
         }
         for (word, same) in &buttons {
             let wide = font::width(word) + 14;
-            page.wide_button(word, Area::new(at, area.y + 23, wide, 16), *same == Same::Both, (SAME, *same as usize));
+            page.wide_button(word, Area::new(at, area.y + 37, wide, 16), *same == Same::Both, (SAME, *same as usize));
             at += wide + 4;
         }
         let left = conflict.queue.len();
         if left > 1 {
             let mark = if conflict.all { "[x]" } else { "[ ]" };
-            let text = format!("{mark} The same for all {left}");
-            let box_area = Area::new(at + 6, area.y + 23, font::width(&text) + 4, 16);
+            let text = format!("{mark} Apply this action to all files and folders");
+            let box_area = Area::new(at + 6, area.y + 37, font::width(&text) + 4, 16);
             page.sheet.write(&text, box_area.x + 2, box_area.y + 5, area.x + area.width - box_area.x - 4, false, page.theme.text);
             page.spot(box_area, (SAME_ALL, 0));
         }
@@ -1791,37 +2102,43 @@ impl Files {
             else { things(props.paths.len()) };
         let folder = target.as_ref().is_some_and(|m| m.is_dir());
         if one {
-            let kind = if folder { "Folder".to_string() }
-                else { lemnis_apps::kinds(&path, &self.app_places).first().cloned().unwrap_or_else(|| "A file".into()) };
+            let kind = {
+                let (words, mime) = crate::mimes::told(&path, folder);
+                if folder { words } else { format!("{words} ({mime})") }
+            };
             let kind = if meta.as_ref().is_some_and(|m| m.is_symlink()) {
                 format!("Link to {}", fs::read_link(&path).map(|p| p.display().to_string()).unwrap_or_default())
             } else { kind };
-            rows.push(("Kind".into(), kind));
+            rows.push(("Type".into(), kind));
         }
         let (bytes, many, done) = props.count;
         let more = if done { "" } else { "…" };
-        let size = if folder || !one {
-            format!("{} in {}{more}", sized(bytes), things(many as usize))
+        if folder || !one {
+            rows.push(("Contents".into(), format!("{}, totalling {}{more}", things(many as usize), sized(bytes))));
         } else {
-            format!("{} ({} bytes)", sized(target.as_ref().map_or(0, |m| m.len())), target.as_ref().map_or(0, |m| m.len()))
-        };
-        rows.push(("Size".into(), size));
-        rows.push(("Where".into(), path.parent().map(places::shown).unwrap_or_default()));
+            rows.push(("Size".into(), sized(target.as_ref().map_or(0, |m| m.len()))));
+        }
+        rows.push(("Parent Folder".into(), path.parent().map(places::shown).unwrap_or_default()));
         if let Some(free) = free_space(path.parent().unwrap_or(&path)) {
-            rows.push(("Free there".into(), format!("{} of {}", sized(free.0), sized(free.1))));
+            rows.push(("Free Space".into(), format!("{} of {}", sized(free.0), sized(free.1))));
         }
         if one {
             if let Some(m) = &target {
-                rows.push(("Changed".into(), time_of(m.mtime())));
-                rows.push(("Used".into(), time_of(m.atime())));
+                rows.push(("Modified".into(), time_of(m.mtime())));
+                rows.push(("Accessed".into(), time_of(m.atime())));
                 if let Ok(made) = m.created() {
                     let made = made.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-                    rows.push(("Made".into(), time_of(made)));
+                    rows.push(("Created".into(), time_of(made)));
                 }
                 if crate::pictures::is_one(&path) {
                     if let Ok((w, h)) = image::image_dimensions(&path) {
-                        rows.push(("Picture".into(), format!("{w} × {h}")));
+                        rows.push(("Image Size".into(), format!("{w} × {h} pixels")));
                     }
+                } else if !folder {
+                    if self.media.as_ref().is_none_or(|(p, _)| *p != path) {
+                        self.media = Some((path.clone(), media_of(&path)));
+                    }
+                    rows.extend(self.media.iter().flat_map(|(_, r)| r.iter().cloned()));
                 }
             }
         }
@@ -1830,10 +2147,7 @@ impl Files {
         let height = 30 + rows.len() as i32 * 13 + if permissions { 18 + 3 * 17 + 17 } else { 0 } + if opens { 22 } else { 0 } + 24;
         let area = Area { height, ..area };
         page.spot(Area::new(0, 0, page.width, page.height), (ELSEWHERE, 0));
-        let (edge, ground, shadow) = (page.shade(0.6), page.theme.surface, page.shade(0.35));
-        page.fill(Area::new(area.x + 2, area.y + 2, area.width, area.height), shadow);
-        page.fill(area, edge);
-        page.fill(Area::new(area.x + 1, area.y + 1, area.width - 2, area.height - 2), ground);
+        page.popup(area);
         page.spot(Area::new(area.x, area.y, area.width, area.height), (PANEL_CLOSE, 1));
         page.written(&name, area.x + 10, area.y + 9, area.width - 20, page.theme.text);
         let label = 70;
@@ -1852,11 +2166,11 @@ impl Files {
                 let bits = (mode >> (6 - 3 * i)) & 7;
                 let says = match (folder, bits) {
                     (true, 0..=3) => "None",
-                    (true, 4) => "See what is in it",
-                    (true, 5 | 6) => "Open what is in it",
-                    (true, _) => "Change what is in it",
-                    (false, b) if b & 6 == 6 => "Read and write",
-                    (false, b) if b & 4 == 4 => "Only read",
+                    (true, 4) => "List Files Only",
+                    (true, 5 | 6) => "Access Files",
+                    (true, _) => "Create and Delete Files",
+                    (false, b) if b & 6 == 6 => "Read and Write",
+                    (false, b) if b & 4 == 4 => "Read-Only",
                     _ => "None",
                 };
                 page.dim(who, area.x + 10, y + 4, label + 40);
@@ -1865,7 +2179,7 @@ impl Files {
                 y += 17;
             }
             if folder {
-                page.dim("For all in it", area.x + 10, y + 4, label + 40);
+                page.dim("Enclosed Files", area.x + 10, y + 4, label + 40);
                 let says = "The same";
                 let wide = font::width(says) + 14;
                 page.wide_button(says, Area::new(area.x + area.width - wide - 10, y, wide, 15), false, (PERMIT_INSIDE, 0));
@@ -1873,7 +2187,7 @@ impl Files {
             }
             if !folder {
                 let runs = mode & 0o111 != 0;
-                page.dim("Runs as a program", area.x + 10, y + 4, label + 40);
+                page.dim("Execute", area.x + 10, y + 4, label + 40);
                 let says = if runs { "Yes" } else { "No" };
                 page.wide_button(says, Area::new(area.x + area.width - 40, y, 30, 15), runs, (RUNS, 0));
                 y += 17;
@@ -1883,7 +2197,7 @@ impl Files {
             y += 5;
             let kinds = lemnis_apps::kinds(&path, &self.app_places);
             let opener = lemnis_apps::openers(&self.apps, &self.app_places, &kinds).first().map(|i| self.apps[*i].entry.name.clone());
-            page.dim("Opens with", area.x + 10, y + 4, label);
+            page.dim("Open With", area.x + 10, y + 4, label);
             page.text(&opener.unwrap_or_else(|| "nothing yet".into()), area.x + 10 + label, y + 4, area.width - label - 80);
             page.wide_button("Change", Area::new(area.x + area.width - 60, y, 50, 15), false, (OPENS, 0));
         }
@@ -1912,10 +2226,7 @@ impl Files {
         let height = 92 + shown * 12 + if renaming.numbered { 0 } else { 22 };
         let area = Area::new(x + (page.width - x - 12 - width) / 2, self.top() + 6, width, height);
         page.spot(Area::new(0, 0, page.width, page.height), (ELSEWHERE, 0));
-        let (edge, ground, shadow) = (page.shade(0.6), page.theme.surface, page.shade(0.35));
-        page.fill(Area::new(area.x + 2, area.y + 2, area.width, area.height), shadow);
-        page.fill(area, edge);
-        page.fill(Area::new(area.x + 1, area.y + 1, area.width - 2, area.height - 2), ground);
+        page.popup(area);
         page.spot(area, (PANEL_CLOSE, 1));
         page.text(&format!("Rename {}", things(renaming.paths.len())), area.x + 10, area.y + 8, area.width - 20);
         let mut at = area.x + 10;
@@ -1962,25 +2273,41 @@ impl Files {
         let height = (page.height - self.top() - 16).min(260);
         let area = Area::new(x + (page.width - x - 12 - width) / 2, self.top() + 6, width, height);
         page.spot(Area::new(0, 0, page.width, page.height), (ELSEWHERE, 0));
-        let (edge, ground, shadow) = (page.shade(0.6), page.theme.surface, page.shade(0.35));
-        page.fill(Area::new(area.x + 2, area.y + 2, area.width, area.height), shadow);
-        page.fill(area, edge);
-        page.fill(Area::new(area.x + 1, area.y + 1, area.width - 2, area.height - 2), ground);
+        page.popup(area);
         page.spot(area, (PANEL_CLOSE, 1));
         let Some(picker) = &mut self.picker else { return };
-        page.text("Open with", area.x + 10, area.y + 8, area.width - 20);
-        picker.search.draw(page, Area::new(area.x + 8, area.y + 20, area.width - 16, 18), true, "Type to search", (PICK_FIELD, 0));
+        page.written("Open With", area.x + 10, area.y + 8, area.width - 20, page.theme.text);
+        picker.search.draw(page, Area::new(area.x + 8, area.y + 20, area.width - 16, 18), true, "Search by type, name, or description", (PICK_FIELD, 0));
         let list_top = area.y + 42;
         let rows = ((area.height - 42 - 26) / 17).max(1) as usize;
-        picker.first = picker.first.min(picked.len().saturating_sub(rows));
-        for (n, app) in picked.iter().skip(picker.first).take(rows).enumerate() {
-            let row = Area::new(area.x + 4, list_top + n as i32 * 17, area.width - 8, 17);
-            page.row(row, n == 0 && !picker.search.text.is_empty(), (PICK, *app));
-            page.text(&self.apps[*app].entry.name, row.x + 6, row.y + 5, row.width - 12);
+        // What opens this kind first, with the others after.
+        let kinds = picker.files.first().map(|f| lemnis_apps::kinds(f, &self.app_places)).unwrap_or_default();
+        let mut lines: Vec<Result<usize, &str>> = Vec::new();
+        if picker.search.text.trim().is_empty() {
+            let recommended: Vec<usize> = lemnis_apps::openers(&self.apps, &self.app_places, &kinds).into_iter().filter(|i| picked.contains(i)).collect();
+            if !recommended.is_empty() {
+                lines.push(Err("Recommended Apps"));
+                lines.extend(recommended.iter().map(|i| Ok(*i)));
+                lines.push(Err("Other Apps"));
+            }
+            lines.extend(picked.iter().filter(|i| !recommended.contains(i)).map(|i| Ok(*i)));
+        } else {
+            lines.extend(picked.iter().map(|i| Ok(*i)));
         }
-        let kind = picker.files.first().map(|f| lemnis_apps::kinds(f, &self.app_places)).and_then(|k| k.first().cloned()).unwrap_or_default();
+        picker.first = picker.first.min(lines.len().saturating_sub(rows));
+        for (n, line) in lines.iter().skip(picker.first).take(rows).enumerate() {
+            let row = Area::new(area.x + 4, list_top + n as i32 * 17, area.width - 8, 17);
+            match line {
+                Ok(app) => {
+                    page.row(row, n == 0 && !picker.search.text.is_empty(), (PICK, *app));
+                    page.text(&self.apps[*app].entry.name, row.x + 6, row.y + 5, row.width - 12);
+                }
+                Err(head) => page.sheet.write(head, row.x + 6, row.y + 5, row.width - 12, false, page.theme.accent),
+            }
+        }
+        let kind = kinds.first().cloned().unwrap_or_default();
         let mark = if picker.always { "[x]" } else { "[ ]" };
-        let text = format!("{mark} Always for {kind}");
+        let text = format!("{mark} Always use for {kind}");
         let foot = Area::new(area.x + 8, area.y + area.height - 20, area.width - 16, 15);
         page.text(&text, foot.x, foot.y + 4, foot.width);
         page.spot(foot, (PICK_ALWAYS, 0));
@@ -2039,13 +2366,13 @@ impl Files {
         self.menu_at = at;
         let mut all: Vec<(Act, String)> = Vec::new();
         if self.field().is_some() {
-            all.extend([(Act::FieldCut, "Cut"), (Act::FieldCopy, "Copy"), (Act::FieldPaste, "Paste"), (Act::FieldAll, "Choose all")]
+            all.extend([(Act::FieldCut, "Cut"), (Act::FieldCopy, "Copy"), (Act::FieldPaste, "Paste"), (Act::FieldAll, "Select All")]
                 .map(|(a, n)| (a, n.to_string())));
         } else if address {
-            all.push((Act::WriteAddress, "Write the address".into()));
+            all.push((Act::WriteAddress, "Enter Location".into()));
         }
         if address {
-            all.push((Act::CopyAddress, "Copy the address".into()));
+            all.push((Act::CopyAddress, "Copy Location".into()));
         }
         self.menu = Some((at, all));
     }
@@ -2068,6 +2395,19 @@ impl Files {
             } else {
                 self.work(task);
             }
+            return;
+        }
+        if let Writing::Server = what {
+            return self.connect_to(&text);
+        }
+        if let Writing::NetUser(address) = what {
+            self.writing = Some((Writing::NetPassword(address, text.trim().to_string()), Field::secret()));
+            return;
+        }
+        if let Writing::NetPassword(address, user) = what {
+            let Ok(address) = net::parse(&address) else { return };
+            self.trouble = format!("Connecting to {}…", address.host);
+            self.beside(move || Found::Connected(net::connect(&address, &user, &text)));
             return;
         }
         if let Writing::Password(task) = what {
@@ -2124,6 +2464,7 @@ impl Files {
         };
         let wrong = text.is_empty() || text == "." || text == ".." || text.contains('/');
         let made = match &what {
+            Writing::Path if text.contains("://") && !text.starts_with("file://") => return self.connect_to(&text),
             Writing::Path => {
                 let path = match text.strip_prefix('~') {
                     Some(rest) => places::home().join(rest.trim_start_matches('/')),
@@ -2152,7 +2493,8 @@ impl Files {
                 let path = folder.join(&text);
                 fs::create_dir(&path).map(|_| path)
             }
-            Writing::Bookmark(_) | Writing::Matching | Writing::Compress(_) | Writing::Password(_) | Writing::FolderFor(_) => return,
+            Writing::Bookmark(_) | Writing::Matching | Writing::Compress(_) | Writing::Password(_) | Writing::FolderFor(_)
+            | Writing::Server | Writing::NetUser(_) | Writing::NetPassword(..) => return,
             Writing::Rename(from) => {
                 let to = from.parent().unwrap_or(&folder).join(&text);
                 if to == *from { Ok(to) } else { work::rename(from, &to).map(|_| to) }
@@ -2227,66 +2569,74 @@ impl Files {
         self.menu_at = at;
         let mut all: Vec<(Act, &str)> = Vec::new();
         match (trash, on_entry) {
-            (true, true) => all.extend([(Act::Restore, "Put back"), (Act::Erase, "Erase for good")]),
-            (true, false) => all.push((Act::EmptyTrash, "Empty the trash")),
+            (true, true) => all.extend([(Act::Restore, "Restore From Trash"), (Act::Erase, "Delete Permanently…")]),
+            (true, false) => all.push((Act::EmptyTrash, "Empty Trash…")),
+            (false, true) if self.here == Where::Other => {
+                let device = self.all_chosen().first().and_then(|e| e.device.clone().map(|d| (d, e.path.as_os_str().is_empty())));
+                let server = device.as_ref().is_some_and(|d| d.0.starts_with("connect:"));
+                all.push((Act::Open, if server { "Connect" } else if device.as_ref().is_some_and(|d| d.1) { "Mount" } else { "Open" }));
+                if server {
+                    all.push((Act::ForgetServer, "Remove"));
+                }
+                all.extend([(Act::NewTab, "Open in New Tab"), (Act::NewWindow, "Open in New Window")]);
+                if device.as_ref().is_some_and(|d| !d.1) {
+                    all.push((Act::Unmount, "Unmount"));
+                }
+            }
+            (false, false) if self.here == Where::Other => all.push((Act::All, "Select All")),
             (false, true) => {
                 let folders = self.all_chosen().iter().all(|e| e.folder);
+                let first = self.all_chosen().first().map(|e| e.path.clone());
                 all.extend([(Act::Open, "Open")].into_iter().filter(|_| one));
                 if folders {
-                    all.extend([(Act::NewTab, "Open in a new tab"), (Act::NewWindow, "Open in a new window")]);
+                    all.extend([(Act::NewTab, "Open in New Tab"), (Act::NewWindow, "Open in New Window")]);
                 } else {
-                    all.push((Act::OpenWith, "Open with…"));
+                    all.push((Act::OpenWith, "Open With…"));
                 }
                 if one && self.here.gathered() || one && !self.search.text.is_empty() {
-                    all.push((Act::Location, "Open the folder it is in"));
-                }
-                let starred = self.chosen.iter().all(|p| self.starred.contains(p));
-                all.push((Act::Star, if starred { "Unstar" } else { "Star" }));
-                if self.here == Where::Recent {
-                    all.push((Act::Forget, "Take out of recent"));
-                }
-                all.extend([(Act::Cut, "Cut"), (Act::Copy, "Copy")]);
-                if one && folders {
-                    all.push((Act::PasteInto, "Paste into it"));
-                }
-                all.extend([(Act::CopyPath, "Copy the path"), (Act::MoveTo, "Move to…"), (Act::CopyTo, "Copy to…")]);
-                if self.folder().is_some() {
-                    all.extend([(Act::Link, "Make a link"), (Act::Compress, "Compress…"), (Act::FolderFor, "Into a new folder…")]);
+                    all.push((Act::Location, "Open Item Location"));
                 }
                 let runs = one && self.all_chosen().first().is_some_and(|e| {
                     !e.folder && e.path.metadata().is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
                 });
                 if runs {
-                    all.push((Act::Run, "Run it"));
+                    all.push((Act::Run, "Run as a Program"));
                 }
-                if one && self.all_chosen().first().is_some_and(|e| crate::pictures::is_one(&e.path)) {
-                    all.push((Act::Background, "Make it the background"));
+                if one && first.as_deref().is_some_and(work::is_archive) {
+                    all.extend([(Act::ExtractHere, "Extract"), (Act::ExtractTo, "Extract to…")]);
                 }
-                if one && self.all_chosen().first().is_some_and(|e| work::is_archive(&e.path)) {
-                    all.extend([(Act::ExtractHere, "Open it here"), (Act::ExtractTo, "Open it in…")]);
+                if self.folder().is_some() && !scripts().is_empty() {
+                    all.push((Act::ScriptsMenu, "Scripts"));
                 }
-                all.push((Act::Rename, if one { "Rename" } else { "Rename them…" }));
-                all.push((Act::Trash, "To the trash"));
+                all.extend([(Act::Cut, "Cut"), (Act::Copy, "Copy")]);
+                if one && folders {
+                    all.push((Act::PasteInto, "Paste Into Folder"));
+                }
+                all.extend([(Act::MoveTo, "Move to…"), (Act::CopyTo, "Copy to…")]);
+                all.push((Act::Rename, "Rename…"));
+                if self.folder().is_some() {
+                    all.extend([(Act::Link, "Create Link"), (Act::Compress, "Compress…")]);
+                    all.push((Act::FolderFor, "New Folder with Selection"));
+                }
+                if one && first.as_deref().is_some_and(crate::pictures::is_one) {
+                    all.push((Act::Background, "Set as Background…"));
+                }
+                let starred = self.chosen.iter().all(|p| self.starred.contains(p));
+                all.push((Act::Star, if starred { "Unstar" } else { "Star" }));
+                if self.here == Where::Recent {
+                    all.push((Act::Forget, "Remove From Recent"));
+                }
+                all.push((Act::Trash, "Move to Trash"));
                 all.push((Act::Properties, "Properties"));
+                self.menu = Some((at, all.into_iter().map(|(act, name)| (act, name.into())).collect()));
+                return;
             }
-            (false, false) if self.here.gathered() => all.extend([
-                (Act::All, "Choose all"), (Act::NewTab, "New tab"),
-                (Act::Hidden, if self.hidden { "Hide hidden files" } else { "Show hidden files" }),
-            ]),
+            (false, false) if self.here.gathered() => all.extend([(Act::All, "Select All")]),
             (false, false) => all.extend([
-                (Act::NewFolder, "New folder"), (Act::NewDocument, "New document"), (Act::Paste, "Paste"), (Act::PasteLink, "Paste as a link"),
-                (Act::Terminal, "Terminal here"), (Act::All, "Choose all"),
-                (Act::NewTab, "New tab"), (Act::Bookmark, "Keep at the side"), (Act::Properties, "Properties"),
-                (Act::Hidden, if self.hidden { "Hide hidden files" } else { "Show hidden files" }),
+                (Act::NewFolder, "New Folder…"), (Act::NewDocument, "New Document"),
+                (Act::Paste, "Paste"), (Act::PasteLink, "Paste as Link"), (Act::All, "Select All"),
+                (Act::Terminal, "Open in Console"), (Act::Properties, "Properties"),
             ]),
-        }
-        if !on_entry {
-            if !self.undo.is_empty() {
-                all.push((Act::Undo, "Undo"));
-            }
-            if !self.redo.is_empty() {
-                all.push((Act::Redo, "Redo"));
-            }
         }
         self.menu = Some((at, all.into_iter().map(|(act, name)| (act, name.into())).collect()));
     }
@@ -2297,13 +2647,13 @@ impl Files {
         let Some(place) = self.places.get(i) else { return };
         let mut all: Vec<(Act, &str)> = Vec::new();
         if !matches!(place.goal, Goal::Closed(_)) {
-            all.push((Act::PlaceTab, "Open in a new tab"));
+            all.push((Act::PlaceTab, "Open in New Tab"));
         }
         if matches!(place.goal, Goal::Folder(_)) {
-            all.push((Act::PlaceWindow, "Open in a new window"));
+            all.push((Act::PlaceWindow, "Open in New Window"));
         }
         if place.kept.is_some() {
-            all.extend([(Act::PlaceRename, "Rename…"), (Act::PlaceUp, "Move up"), (Act::PlaceDown, "Move down"), (Act::PlaceRemove, "Take away")]);
+            all.extend([(Act::PlaceRename, "Rename…"), (Act::PlaceUp, "Move up"), (Act::PlaceDown, "Move down"), (Act::PlaceRemove, "Remove")]);
         }
         self.menu = Some((at, all.into_iter().map(|(a, n)| (a, n.to_string())).collect()));
     }
@@ -2313,7 +2663,7 @@ impl Files {
         let (x, y) = at;
         let index = match self.view {
             View::List => {
-                let row = (y - self.top() - HEAD).div_euclid(ROW);
+                let row = (y - self.top() - HEAD).div_euclid(self.pitch());
                 (row >= 0 && (row as usize) < self.rows).then(|| self.first + row as usize)?
             }
             View::Grid => {
@@ -2345,44 +2695,78 @@ impl Files {
         self.places.iter().enumerate().map(move |(i, place)| {
             y += if place.first { 8 } else { 0 };
             y += 17;
-            (Area::new(0, y - 17, SIDE, 17), i)
+            (Area::new(0, y - 17, self.side_w, 17), i)
         })
     }
 
     // ---- how it looks ---------------------------------------------------
 
+    /// What an empty place says, as GNOME Files says it.
+    fn empty_text(&self) -> &'static str {
+        match (&self.here, self.search.text.is_empty() && !self.searching) {
+            (_, false) => "No Results Found",
+            (Where::Recent, _) => "No Recent Files",
+            (Where::Starred, _) => "No Starred Files",
+            (Where::Trash, _) => "Trash is Empty",
+            _ => "Folder is Empty",
+        }
+    }
+
     fn draw_side(&mut self, page: &mut Page) {
         if !self.side_shown {
             return;
         }
+        let side_w = self.side_w;
         let side = page.theme.tone(Tone::SideBack);
-        page.fill(Area::new(0, 0, SIDE, page.height), side);
+        page.fill(Area::new(0, 0, side_w, page.height), side);
         let line = page.shade(0.2);
-        page.fill(Area::new(SIDE, 0, 1, page.height), line);
+        page.fill(Area::new(side_w, 0, 1, page.height), line);
         let areas: Vec<(Area, usize)> = self.place_areas().collect();
         for (area, i) in areas {
             let place = self.places[i].clone();
             if place.first {
-                page.fill(Area::new(8, area.y - 5, SIDE - 16, 1), line);
+                page.fill(Area::new(8, area.y - 5, side_w - 16, 1), line);
             }
             let here = match (&place.goal, &self.here) {
                 (Goal::Folder(a), Where::Folder(b)) => a == b,
-                (Goal::Trash, Where::Trash) | (Goal::Recent, Where::Recent) | (Goal::Starred, Where::Starred) => true,
+                (Goal::Trash, Where::Trash) | (Goal::Other, Where::Other) | (Goal::Recent, Where::Recent) | (Goal::Starred, Where::Starred) => true,
                 _ => false,
             };
             page.row(area, here, (PLACE, i));
             if let (Some((Writing::Bookmark(b), field)), Some(kept)) = (&mut self.writing, place.kept) {
                 if *b == kept {
-                    field.draw(page, Area::new(4, area.y, SIDE - 8, 17), true, "", (FIELD, 1));
+                    field.draw(page, Area::new(4, area.y, side_w - 8, 17), true, "", (FIELD, 1));
                     continue;
                 }
             }
             let closed = matches!(place.goal, Goal::Closed(_));
-            let room = SIDE - 16 - if place.device.is_some() { 14 } else { 0 };
+            let room = side_w - 30 - if place.device.is_some() { 14 } else { 0 };
             let ink = if closed { page.theme.dim } else { page.theme.text };
-            page.sheet.write(&place.name, 10, area.y + 5, room, false, ink);
+            let names: &[&str] = match &place.goal {
+                Goal::Recent => &["document-open-recent", "folder-recent"],
+                Goal::Starred => &["starred", "emblem-favorite", "folder-favorites"],
+                Goal::Trash => &["user-trash", "folder-trash"],
+                Goal::Other => &["network-workgroup", "computer"],
+                Goal::Closed(_) => &["drive-removable-media", "drive-harddisk"],
+                Goal::Folder(_) if place.device.as_deref().is_some_and(|d| d.starts_with("net:")) => &["folder-remote", "network-server"],
+                Goal::Folder(_) if place.device.is_some() => &["drive-removable-media", "drive-harddisk"],
+                Goal::Folder(path) if *path == places::home() => &["user-home", "folder-home"],
+                Goal::Folder(_) => &[],
+            };
+            let picture = match &place.goal {
+                Goal::Folder(path) if names.is_empty() => crate::mimes::of(path, true),
+                _ => crate::mimes::named_picture(names),
+            };
+            let icons = page.theme.n(Num::TabIcons) == 1;
+            let size = page.theme.n(Num::IconSize).min(16);
+            if let (Some(picture), true) = (picture, icons) {
+                page.sheet.image.put(&picture.drawn_at(size), 8, area.y + 1 + (16 - size) / 2);
+            }
+            let ink = if here { page.ink(true) } else { ink };
+            let text_x = if icons { 12 + size } else { 12 };
+            page.sheet.write(&place.name, text_x, area.y + 5, room - (text_x - 26), false, ink);
             if place.device.is_some() && !closed {
-                let eject = Area::new(SIDE - 16, area.y + 1, 14, 15);
+                let eject = Area::new(side_w - 16, area.y + 1, 14, 15);
                 let ink = if page.over(eject) { page.theme.accent } else { page.theme.dim };
                 page.symbol(symbol::UP, eject, ink);
                 page.spot(eject, (EJECT, i));
@@ -2393,8 +2777,17 @@ impl Files {
     fn crumbs(&self) -> Vec<(String, PathBuf)> {
         let Some(here) = self.folder() else { return Vec::new() };
         let home = places::home();
-        here.ancestors().take_while(|p| p.starts_with(&home) || !here.starts_with(&home)).map(|p| {
+        // A server is the start of its own way, as a home is.
+        let server = self.places.iter().find_map(|p| match (&p.goal, &p.device) {
+            (Goal::Folder(mount), Some(d)) if d.starts_with("net:") && here.starts_with(mount) => Some((mount.clone(), p.name.clone())),
+            _ => None,
+        });
+        here.ancestors().take_while(|p| match &server {
+            Some((mount, _)) => p.starts_with(mount),
+            None => p.starts_with(&home) || !here.starts_with(&home),
+        }).map(|p| {
             let name = match p.file_name() {
+                _ if server.as_ref().is_some_and(|(mount, _)| p == mount) => server.as_ref().map(|s| s.1.clone()).unwrap_or_default(),
                 _ if p == home => "Home".into(),
                 Some(name) => name.to_string_lossy().into_owned(),
                 None => "Computer".into(),
@@ -2405,13 +2798,28 @@ impl Files {
 
     fn draw_top(&mut self, page: &mut Page) {
         let x = self.side() + 6;
-        page.symbol_button(symbol::LEFT, x, 5, (BACK, 0));
-        page.symbol_button(symbol::RIGHT, x + 20, 5, (AHEAD, 0));
-        page.symbol_button(symbol::UP, x + 40, 5, (UP, 0));
-        let field = 90.min(page.width / 4);
-        let path = Area::new(x + 64, 4, page.width - x - 64 - field - 32, 18);
+        page.symbol_toggle(symbol::SIDEBAR, x, 5, self.side_shown, (SIDE_BTN, 0));
+        page.symbol_button(symbol::LEFT, x + 22, 5, (BACK, 0));
+        page.symbol_button(symbol::RIGHT, x + 42, 5, (AHEAD, 0));
+        // From the right: the main menu, the view and its menu, the search.
+        let menu = page.width - 24;
+        page.symbol_button(symbol::MENU, menu, 5, (MAIN_MENU, 0));
+        let view = menu - 36;
+        let symbol = if self.view == View::List { symbol::GRID } else { symbol::LIST };
+        page.symbol_button(symbol, view, 5, (VIEW, 0));
+        let more = Area::new(view + 19, 5, 14, 16);
+        let ink = if page.over(more) { page.theme.accent } else { page.theme.text };
+        page.symbol(symbol::DOWN, Area::new(more.x, more.y, more.width, more.height), ink);
+        page.spot(more, (VIEW_MENU, 0));
+        let find = view - 22;
+        let open = self.search_open || self.search_shown();
+        page.symbol_toggle(symbol::SEARCH, find, 5, open, (SEARCH_BTN, 0));
+        let path = Area::new(x + 66, 4, find - 6 - (x + 66), 18);
         if let Some((Writing::Path, field)) = &mut self.writing {
             field.draw(page, path, true, "", (PATH, 0));
+        } else if open {
+            let used = self.searching && self.writing.is_none();
+            self.search.draw(page, path, used, "Search Current Folder", (FIELD, 0));
         } else {
             page.spot(path, (PATH, 0));
             if self.folder().is_none() {
@@ -2437,11 +2845,176 @@ impl Files {
                 }
             }
         }
-        let symbol = if self.view == View::List { symbol::GRID } else { symbol::LIST };
-        page.symbol_button(symbol, page.width - field - 27, 5, (VIEW, 0));
-        let area = Area::new(page.width - field - 5, 4, field, 18);
-        let used = self.searching && self.writing.is_none();
-        self.search.draw(page, area, used, "Type to search", (FIELD, 0));
+    }
+
+    fn column_menu(&mut self, at: (i32, i32)) {
+        self.menu_at = at;
+        let all = COLUMNS.iter().enumerate().map(|(n, (sort, _, title, _))| {
+            let mark = if self.columns.contains(sort) { "[x]" } else { "[ ]" };
+            let title = if *sort == Sort::Time { "Modified" } else { title };
+            (Act::Column(n), format!("{mark} {title}"))
+        }).collect();
+        self.menu = Some((at, all));
+    }
+
+    fn draw_panel(&mut self, page: &mut Page) {
+        let Some(panel) = self.panel else { return };
+        let x = self.side() + 12;
+        let width = (page.width - x - 12).min(340);
+        let at = x + (page.width - x - 12 - width) / 2;
+        let height = match panel {
+            Panel::Preferences => 40 + PREFERENCES.len() as i32 * 20,
+            Panel::About => 96,
+            Panel::Shortcuts => (page.height - self.top() - self.foot() - 16).min(320),
+        };
+        let area = Area::new(at, self.top() + 6, width, height);
+        page.spot(Area::new(0, 0, page.width, page.height), (ELSEWHERE, 0));
+        page.popup(area);
+        page.spot(area, (PANEL_CLOSE, 1));
+        let title = match panel { Panel::Preferences => "Preferences", Panel::Shortcuts => "Keyboard Shortcuts", Panel::About => "About Files" };
+        page.written(title, area.x + 10, area.y + 9, area.width - 20, page.theme.text);
+        match panel {
+            Panel::Preferences => {
+                let settings = lemnis_settings::Settings::read();
+                for (i, (key, name, words)) in PREFERENCES.iter().enumerate() {
+                    let y = area.y + 28 + i as i32 * 20;
+                    let usual = lemnis_settings::NAMES.iter().find(|(n, _)| n == key).map_or("", |(_, v)| *v);
+                    let value = settings.get(key);
+                    let value = if value.is_empty() { usual.to_string() } else { value };
+                    match words {
+                        None => page.switch(name, area.x + 6, y, area.width - 12, value != "no", (PREF, i)),
+                        Some((on, word)) => {
+                            page.text(name, area.x + 10, y + 6, area.width - 130);
+                            let shown = if value == *on { *word } else { "Double-Click" };
+                            page.wide_button(shown, Area::new(area.x + area.width - 108, y + 1, 98, 16), false, (PREF, i));
+                        }
+                    }
+                }
+            }
+            Panel::About => {
+                page.text("Files", area.x + 10, area.y + 30, area.width - 20);
+                page.dim(&format!("Lemnis {}", env!("CARGO_PKG_VERSION")), area.x + 10, area.y + 46, area.width - 20);
+                page.dim("The file manager of Lemnis. Everything of GNOME Files, in one program.", area.x + 10, area.y + 62, area.width - 20);
+            }
+            Panel::Shortcuts => {
+                let rows = ((area.height - 30) / 13).max(1) as usize;
+                self.panel_first = self.panel_first.min(KEYS.len().saturating_sub(rows));
+                for (n, (name, keys)) in KEYS.iter().enumerate().skip(self.panel_first).take(rows) {
+                    let y = area.y + 26 + (n - self.panel_first) as i32 * 13;
+                    if keys.is_empty() {
+                        page.written(name, area.x + 10, y, area.width - 20, page.theme.accent);
+                    } else {
+                        page.text(name, area.x + 10, y, area.width - 130);
+                        page.dim(keys, area.x + area.width - 124, y, 114);
+                    }
+                }
+                page.bar(Area::new(area.x + area.width - 5, area.y + 26, 3, area.height - 32), self.panel_first, rows, KEYS.len());
+            }
+        }
+    }
+
+    /// One of the preferences turned over.
+    fn prefer(&mut self, i: usize) {
+        let Some((key, _, words)) = PREFERENCES.get(i) else { return };
+        let settings = lemnis_settings::Settings::read();
+        let usual = lemnis_settings::NAMES.iter().find(|(n, _)| n == key).map_or("", |(_, v)| *v);
+        let now = settings.get(key);
+        let now = if now.is_empty() { usual.to_string() } else { now };
+        let next = match words {
+            Some((on, _)) => if now == *on { "double" } else { *on },
+            None => if now == "no" { "yes" } else { "no" },
+        };
+        let _ = lemnis_settings::keep(key, next);
+        self.as_left();
+        self.arrange();
+    }
+
+    /// A folder in the list opened in place, or closed; `None` to turn it over.
+    fn expand(&mut self, row: usize, open: Option<bool>) {
+        let Some(path) = self.entry(row).filter(|e| e.folder && e.thrown.is_none()).map(|e| e.path.clone()) else { return };
+        let was = self.expanded.contains(&path);
+        match open.unwrap_or(!was) {
+            true => { self.expanded.insert(path); }
+            false => self.expanded.retain(|p| !p.starts_with(&path)),
+        }
+        self.read();
+    }
+
+    /// A server written: asked who one is, then the password, then it is opened.
+    fn connect_to(&mut self, text: &str) {
+        let address = match net::parse(text) {
+            Ok(a) => a,
+            Err(e) => {
+                self.trouble = e;
+                return;
+            }
+        };
+        if let Some((_, there)) = net::mounted().into_iter().find(|(shown, _)| *shown == address.shown()) {
+            return self.go(Where::Folder(there));
+        }
+        if address.user.is_empty() {
+            let login = if address.scheme == "sftp" { std::env::var("USER").unwrap_or_default() } else { String::new() };
+            self.writing = Some((Writing::NetUser(text.to_string()), Field::new(&login)));
+        } else {
+            self.writing = Some((Writing::NetPassword(text.to_string(), address.user.clone()), Field::secret()));
+        }
+    }
+
+    /// The search field in place of the path bar, or gone again.
+    fn toggle_search(&mut self) {
+        if self.search_open || self.search_shown() {
+            self.search = Field::default();
+            self.search_open = false;
+            self.searching = false;
+            self.arrange();
+        } else {
+            self.search_open = true;
+            self.searching = true;
+        }
+    }
+
+    /// What the name of the folder one is in has: it is for what is done to it.
+    fn folder_menu(&mut self, at: (i32, i32)) {
+        let Some(here) = self.folder().map(Path::to_path_buf) else { return };
+        self.menu_at = at;
+        let kept = self.places.iter().any(|p| p.kept.is_some() && p.goal == Goal::Folder(here.clone()));
+        let starred = self.starred.contains(&here);
+        let all = vec![
+            (Act::NewFolder, "New Folder…"), (Act::NewDocument, "New Document"), (Act::Terminal, "Open in Console"),
+            (Act::Reload, "Reload"),
+            if kept { (Act::UnbookmarkHere, "Remove from Bookmarks") } else { (Act::Bookmark, "Add to Bookmarks") },
+            (Act::StarHere, if starred { "Unstar Folder" } else { "Star Folder" }),
+            (Act::CopyLocation, "Copy Location"),
+            (Act::Paste, "Paste"), (Act::PasteLink, "Paste as Link"), (Act::All, "Select All"),
+            (Act::Properties, "Properties"),
+        ];
+        self.menu = Some((at, all.into_iter().map(|(a, n)| (a, n.to_string())).collect()));
+    }
+
+    fn main_menu(&mut self, at: (i32, i32)) {
+        self.menu_at = at;
+        let mut all = vec![(Act::NewAppWindow, "New Window"), (Act::SameTab, "New Tab"), (Act::TabsMenu, "Show All Tabs")];
+        all.push((Act::Undo, "Undo"));
+        all.push((Act::Redo, "Redo"));
+        all.extend([(Act::Preferences, "Preferences"), (Act::Shortcuts, "Keyboard Shortcuts"), (Act::About, "About Files")]);
+        self.menu = Some((at, all.into_iter().map(|(a, n)| (a, n.to_string())).collect()));
+    }
+
+    fn view_menu(&mut self, at: (i32, i32)) {
+        self.menu_at = at;
+        let mark = |on: bool, name: &str| format!("{} {name}", if on { "[x]" } else { "[ ]" });
+        let all = vec![
+            (Act::ZoomIn, "Zoom In".to_string()), (Act::ZoomOut, "Zoom Out".to_string()), (Act::ZoomReset, "Reset Zoom".to_string()),
+            (Act::SortBy(Sort::Name, false), mark(self.sort == Sort::Name && !self.down, "A-Z")),
+            (Act::SortBy(Sort::Name, true), mark(self.sort == Sort::Name && self.down, "Z-A")),
+            (Act::SortBy(Sort::Time, true), mark(self.sort == Sort::Time && self.down, "Last Modified")),
+            (Act::SortBy(Sort::Time, false), mark(self.sort == Sort::Time && !self.down, "First Modified")),
+            (Act::SortBy(Sort::Size, true), mark(self.sort == Sort::Size, "Size")),
+            (Act::SortBy(Sort::Kind, false), mark(self.sort == Sort::Kind, "Type")),
+            (Act::Hidden, mark(self.hidden, "Show Hidden Files")),
+            (Act::Columns, "Visible Columns…".to_string()),
+        ];
+        self.menu = Some((at, all));
     }
 
     fn draw_how(&mut self, page: &mut Page) {
@@ -2491,7 +3064,8 @@ impl Files {
         let back = page.shade(0.1);
         page.fill(Area::new(x, y, page.width - x, TABS), back);
         page.fill(Area::new(x, y + TABS - 1, page.width - x, 1), line);
-        let wide = ((page.width - x) / n as i32).min(150);
+        let list = Area::new(page.width - 20, y + 2, 16, TABS - 5);
+        let wide = ((page.width - x - 22) / n as i32).min(150);
         for i in 0..n {
             let area = Area::new(x + i as i32 * wide, y, wide - 1, TABS - 1);
             let name = if i == self.tab { Self::name_of(&self.here) } else { Self::name_of(&self.tabs[i].here) };
@@ -2513,11 +3087,17 @@ impl Files {
                 page.spot(close, (TAB_CLOSE, i));
             }
         }
+        let ink = if page.over(list) { page.theme.accent } else { page.theme.dim };
+        page.symbol(symbol::DOWN, list, ink);
+        page.spot(list, (TAB_LIST, 0));
     }
 
     /// The columns shown here, from the left: where the recent and the found
     /// are is shown with them.
     fn shown_columns(&self) -> Vec<Sort> {
+        if self.here == Where::Other {
+            return Vec::new();
+        }
         let mut columns = self.columns.clone();
         let gathered = self.here.gathered() || self.shown.iter().any(|i| self.all[*i].deep);
         if gathered && !columns.contains(&Sort::Where) {
@@ -2541,13 +3121,14 @@ impl Files {
             right -= wide;
             placed.insert(0, (*column, right, wide - 6));
         }
-        let wide = right - x - 28;
+        let lead = if self.expandable && matches!(self.here, Where::Folder(_)) { 12 } else { 0 };
+        let wide = right - x - 28 - lead;
         let title = |sort: Sort| match (sort, &self.here) {
-            (Sort::Time, Where::Trash) => "Thrown away",
-            (Sort::Time, Where::Recent) => "Used",
+            (Sort::Time, Where::Trash) => "Trashed On",
+            (Sort::Time, Where::Recent) => "Accessed",
             (sort, _) => COLUMNS.iter().find(|k| k.0 == sort).map_or("", |k| k.2),
         };
-        let heads: Vec<(&str, Sort, i32, i32)> = std::iter::once(("Name", Sort::Name, x + 22, wide))
+        let heads: Vec<(&str, Sort, i32, i32)> = std::iter::once(("Name", Sort::Name, x + 22 + lead, wide))
             .chain(placed.iter().map(|(sort, at, room)| (title(*sort), *sort, *at, *room))).collect();
         for (i, (name, sort, at, room)) in heads.into_iter().enumerate() {
             let area = Area::new(at, self.top(), room, HEAD);
@@ -2559,45 +3140,59 @@ impl Files {
             }
             page.spot(area, (SORT, if i == 0 { 0 } else { 1 + COLUMNS.iter().position(|k| k.0 == sort).unwrap_or(0) }));
         }
-        let list = Area::new(x, self.top() + HEAD, width, self.rows as i32 * ROW);
+        let list = Area::new(x, self.top() + HEAD, width, self.rows as i32 * self.pitch());
         page.spot(Area::new(x, self.top() + HEAD, width, page.height - self.top() - HEAD - self.foot()), (EMPTY, 0));
         for (row, index) in (self.first..self.shown.len()).take(self.rows).enumerate() {
             let entry = &self.all[self.shown[index]];
-            let area = Area::new(x, list.y + row as i32 * ROW, width - 5, ROW);
-            page.row(area, self.chosen.contains(&entry.path), (ENTRY, index));
-            sign(&mut page.sheet.image, page.theme.tone(Tone::Folder), entry, x + 6, area.y + 3);
-            match &mut self.writing {
-                Some((Writing::Rename(path), field)) if *path == entry.path => {
-                    field.draw(page, Area::new(x + 18, area.y, wide + 4, ROW), true, "", (FIELD, 1));
-                }
-                _ => {
-                    let star = self.starred.contains(&entry.path).then_some(10).unwrap_or(0);
-                    page.written(&entry.name, x + 22, area.y + 6, wide - star, page.theme.text);
-                    if star > 0 {
-                        let after = x + 22 + (crate::page::measure(page.theme.text_font, page.theme.font_size, &entry.name).ceil() as i32).min(wide - star) + 4;
-                        page.symbol(symbol::STAR, Area::new(after, area.y + 3, 9, 9), page.theme.accent);
-                    }
-                }
+            let area = Area::new(x, list.y + row as i32 * self.pitch(), width - 5, self.row_h);
+            let dy = (self.row_h - 18) / 2;
+            let chosen = self.chosen.contains(&entry.path);
+            page.stripe(area, index);
+            page.row(area, chosen, (ENTRY, index));
+            let indent = entry.depth as i32 * 14;
+            if lead > 0 && entry.folder && entry.thrown.is_none() {
+                let at = Area::new(x + 2 + indent, area.y, 14, self.row_h);
+                let ink = if page.over(at) { page.theme.text } else { page.theme.dim };
+                let sign = if self.expanded.contains(&entry.path) { symbol::UNFOLDED } else { symbol::FOLDED };
+                page.symbol(sign, Area::new(at.x + 3, at.y + 3, 8, 11), ink);
+                page.spot(at, (EXPAND, index));
+            }
+            sign(&mut page.sheet.image, entry, x + 6 + lead + indent, area.y + dy + 1);
+            let star = if self.starred.contains(&entry.path) { 10 } else { 0 };
+            page.written(&entry.name, x + 22 + lead + indent, area.y + dy + 6, wide - star - indent, page.ink(chosen));
+            if star > 0 {
+                let after = x + 22 + lead + indent + (crate::page::measure(page.theme.text_font, page.theme.font_size, &entry.name).ceil() as i32).min(wide - star - indent) + 4;
+                page.symbol(symbol::STAR, Area::new(after, area.y + dy + 3, 9, 9), page.theme.accent);
+            }
+            if !entry.note.is_empty() {
+                page.dim(&entry.note, (x + 22 + lead + 170).min(page.width - 120), area.y + dy + 6, page.width - 12 - (x + 22 + lead + 170).min(page.width - 120));
             }
             for (column, at, room) in &placed {
                 let text = match column {
-                    Sort::Size if entry.folder => entry.items.map(things).unwrap_or_default(),
+                    Sort::Size if !entry.note.is_empty() => entry.note.clone(),
+                    Sort::Size if entry.folder => entry.items.filter(|_| self.counts).map(things).unwrap_or_default(),
                     Sort::Size => sized(entry.size),
-                    Sort::Kind => KINDS[kind_of(entry)].trim_start_matches("Any kind").to_string(),
+                    Sort::Kind if entry.thrown.is_some() || !entry.note.is_empty() => String::new(),
+                    Sort::Kind => crate::mimes::told(&entry.path, entry.folder).0,
                     Sort::Owner => user_name(entry.owner),
+                    Sort::Group => group_name(entry.group),
+                    Sort::Starred => String::new(),
                     Sort::Rights => rights(entry.mode, entry.folder),
                     Sort::Where => entry.path.parent().map(places::shown).unwrap_or_default(),
                     Sort::Time => entry.time.clone(),
-                    Sort::Used => time_of(entry.used),
-                    Sort::Made if entry.made > 0 => time_of(entry.made),
+                    Sort::Used => short_time(entry.used),
+                    Sort::Made if entry.made > 0 => short_time(entry.made),
                     _ => String::new(),
                 };
-                page.dim(&text, *at, area.y + 6, *room);
+                if *column == Sort::Starred && self.starred.contains(&entry.path) {
+                    page.symbol(symbol::STAR, Area::new(*at, area.y + dy + 3, 9, 9), page.theme.accent);
+                }
+                page.dim(&text, *at, area.y + dy + 6, *room);
             }
         }
         page.bar(Area::new(page.width - 4, list.y, 3, list.height), self.first, self.rows, self.shown.len());
         if self.shown.is_empty() {
-            let text = if self.search.text.is_empty() { "There is nothing here" } else { "Nothing is called that" };
+            let text = self.empty_text();
             page.sheet.write(text, x, list.y + 30, width, true, page.theme.dim);
         }
     }
@@ -2619,6 +3214,11 @@ impl Files {
         let columns = settings.get("files-columns");
         self.columns = COLUMNS.iter().filter(|(_, key, _, _)| columns.split(',').any(|c| c.trim() == *key)).map(|c| c.0).collect();
         self.view = if settings.get("files-view") == "grid" { View::Grid } else { View::List };
+        self.single = settings.get("files-click") == "single";
+        self.thumbnails = settings.get("files-thumbs") != "no";
+        self.expandable = settings.get("files-expand") != "no";
+        self.folders_first = settings.get("files-folders-first") != "no";
+        self.counts = settings.get("files-count") != "no";
         let size = settings.number("files-zoom", 0.0, 1000.0) as i32;
         self.zoom = ZOOMS.iter().position(|z| *z >= size).unwrap_or(ZOOMS.len() - 1);
     }
@@ -2652,7 +3252,7 @@ impl Files {
             }
             page.spot(area, (ENTRY, index));
             let icon = Area::new(cx + (w - 4 - size) / 2, cy + 3, size, size);
-            let thumb = (!entry.folder && !in_trash).then(|| self.thumbs.get(&entry.path, entry.mtime)).flatten();
+            let thumb = (self.thumbnails && !entry.folder && !in_trash).then(|| self.thumbs.get(&entry.path, entry.mtime)).flatten();
             match thumb {
                 Some(picture) => {
                     // As large as fits, in the middle, in the screen's own pixels.
@@ -2664,47 +3264,31 @@ impl Files {
                     page.fill(Area::new(at.0.floor() as i32 - 1, at.1.floor() as i32 - 1, sw.ceil() as i32 + 2, sh.ceil() as i32 + 2), edge);
                     page.photos.push(crate::page::Photo { area: icon, picture, at, scale: scale / unit });
                 }
-                None if page.sheet.image.smooth => {
-                    let times = size as f64 / 14.0;
-                    let (sx, sy) = (icon.x as f64 + (size as f64 - 14.0 * times) / 2.0, icon.y as f64 + (size as f64 - 14.0 * times));
-                    sign_smooth(&mut page.sheet.image, page.theme.tone(Tone::Folder), entry, sx + times, sy + times, times);
-                }
                 None => {
-                    let mut small = Image::new(14, 14);
-                    sign(&mut small, page.theme.tone(Tone::Folder), entry, 1, 1);
-                    let times = (size / 14).max(1);
-                    let (sx, sy) = (icon.x + (size - 14 * times) / 2, icon.y + (size - 14 * times));
-                    for py in 0..14 {
-                        for px in 0..14 {
-                            let colour = small.at(px, py);
-                            if colour >> 24 != 0 {
-                                page.fill(Area::new(sx + px * times, sy + py * times, times, times), colour & 0xff_ffff);
+                    if let Some(picture) = crate::mimes::of(&entry.path, entry.folder) {
+                        page.sheet.image.put(&picture.drawn_at(size), icon.x, icon.y);
+                        if entry.link {
+                            if let Some(link) = crate::mimes::link() {
+                                page.sheet.image.put(&link.drawn_at(size / 2), icon.x + size / 2, icon.y + size / 2);
                             }
                         }
                     }
                 }
             }
             let name_y = cy + size + 7;
-            match &mut self.writing {
-                Some((Writing::Rename(path), field)) if *path == entry.path => {
-                    field.draw(page, Area::new(cx - 2, name_y - 4, w, ROW), true, "", (FIELD, 1));
-                }
-                _ => {
-                    // Two lines at most, each in the middle.
-                    let room = w - 8;
-                    let (one, two) = split_name(&entry.name, room);
-                    let ink = page.theme.text;
-                    for (i, line) in [one, two].iter().enumerate().filter(|(_, l)| !l.is_empty()) {
-                        let beside = (room - font::width(line).min(room)) / 2;
-                        page.written(line, cx + 2 + beside, name_y + i as i32 * 10, room, ink);
-                    }
-                }
+            // Two lines at most, each in the middle.
+            let room = w - 8;
+            let (one, two) = split_name(&entry.name, room);
+            let ink = page.theme.text;
+            for (i, line) in [one, two].iter().enumerate().filter(|(_, l)| !l.is_empty()) {
+                let beside = (room - font::width(line).min(room)) / 2;
+                page.written(line, cx + 2 + beside, name_y + i as i32 * 10, room, ink);
             }
         }
         let shown_rows = (self.rows / self.across) as i32;
         page.bar(Area::new(page.width - 4, top, 3, shown_rows * h), self.first, self.rows, self.shown.len());
         if self.shown.is_empty() {
-            let text = if self.search.text.is_empty() { "There is nothing here" } else { "Nothing is called that" };
+            let text = self.empty_text();
             page.sheet.write(text, x, top + 30, width, true, page.theme.dim);
         }
     }
@@ -2718,9 +3302,11 @@ impl Files {
         page.fill(Area::new(self.side() + 1, y, page.width, 1), line);
         let room = page.width - x - 8;
         if let Some((question, _)) = &self.asked {
-            page.text(question, x, y + 6, room - 100);
-            page.wide_button("Erase", Area::new(page.width - 98, y + 2, 46, 15), true, (YES, 0));
-            page.wide_button("No", Area::new(page.width - 48, y + 2, 42, 15), false, (NO, 0));
+            page.text(question, x, y + 6, room - 180);
+            let yes = if question.starts_with("Empty") { "Empty" } else { "Delete Permanently" };
+            let wide = font::width(yes) + 14;
+            page.wide_button(yes, Area::new(page.width - 54 - wide, y + 2, wide, 15), true, (YES, 0));
+            page.wide_button("Cancel", Area::new(page.width - 48, y + 2, 42, 15), false, (NO, 0));
         } else if let Some(work) = &self.work {
             let (done, all) = (work.done.load(Relaxed), work.all.load(Relaxed));
             let seconds = self.work_began.elapsed().as_secs_f64();
@@ -2733,7 +3319,8 @@ impl Files {
             } else {
                 String::new()
             };
-            page.dim(&format!("{} of {}{pace}", sized(done), sized(all)), x, y + 6, 230);
+            let more = if self.later.is_empty() { String::new() } else { format!("   +{} waiting", self.later.len()) };
+            page.dim(&format!("{} of {}{pace}{more}", sized(done), sized(all)), x, y + 6, 230);
             let bar = Area::new(x + 236, y + 6, (room - 294).max(10), 6);
             let rest = page.shade(0.15);
             page.fill(bar, rest);
@@ -2741,14 +3328,37 @@ impl Files {
             page.fill(Area::new(bar.x, bar.y, done as i32, 6), page.theme.accent);
             page.wide_button("Stop", Area::new(page.width - 50, y + 2, 44, 15), false, (STOP, 0));
         } else if !self.trouble.is_empty() {
-            page.sheet.write(&self.trouble, x, y + 6, room, false, page.theme.accent);
+            let wide = if self.here == Where::Other { 136 } else { 0 };
+            page.sheet.write(&self.trouble, x, y + 6, room - wide, false, page.theme.accent);
+            if wide > 0 {
+                page.wide_button("Connect to Server…", Area::new(page.width - 134, y + 2, 128, 15), false, (CONNECT, 0));
+            }
+        } else if let Some((said, since)) = self.toast.as_ref().filter(|(_, t)| t.elapsed() < Duration::from_secs(7)) {
+            let _ = since;
+            page.text(said, x, y + 6, room - 70);
+            page.wide_button("Undo", Area::new(page.width - 58, y + 2, 50, 15), true, (TOAST_UNDO, 0));
+        } else if self.here == Where::Trash && !self.all.is_empty() && self.chosen.is_empty() {
+            page.dim("Files in the Trash stay there until they are deleted", x, y + 6, room - 110);
+            page.wide_button("Empty Trash…", Area::new(page.width - 104, y + 2, 98, 15), false, (TRASH_EMPTY, 0));
+        } else if self.here == Where::Other {
+            page.dim("Servers: sftp://, smb://, ftp://, dav://", x, y + 6, room - 140);
+            page.wide_button("Connect to Server…", Area::new(page.width - 134, y + 2, 128, 15), false, (CONNECT, 0));
         } else {
             let chosen = self.all_chosen();
             let text = match chosen.len() {
-                0 => things(self.shown.len()),
+                0 => String::new(),
+                1 => {
+                    let one = chosen[0];
+                    let what = if one.folder {
+                        one.items.map(things).unwrap_or_default()
+                    } else {
+                        sized(one.size)
+                    };
+                    if what.is_empty() { format!("“{}” selected", one.name) } else { format!("“{}” selected ({what})", one.name) }
+                }
                 n => {
-                    let size = chosen.iter().filter(|e| !e.folder).map(|e| e.size).sum();
-                    format!("{n} of {} chosen   {}", self.shown.len(), if size > 0 { sized(size) } else { String::new() })
+                    let size: u64 = chosen.iter().filter(|e| !e.folder).map(|e| e.size).sum();
+                    if size > 0 { format!("{n} Selected Items ({})", sized(size)) } else { format!("{n} Selected Items") }
                 }
             };
             page.dim(&text, x, y + 6, room);
@@ -2797,20 +3407,58 @@ impl Files {
         let height = all.len() as i32 * 17 + 4;
         let (x, y) = (at.0.min(page.width - width - 2).max(0), at.1.min(page.height - height - 2).max(0));
         page.spot(Area::new(0, 0, page.width, page.height), (ELSEWHERE, 0));
-        let (edge, ground, shadow) = (page.shade(0.6), page.theme.surface, page.shade(0.35));
-        page.fill(Area::new(x + 2, y + 2, width, height), shadow);
-        page.fill(Area::new(x, y, width, height), edge);
-        page.fill(Area::new(x + 1, y + 1, width - 2, height - 2), ground);
+        page.popup(Area::new(x, y, width, height));
         for (i, (_, name)) in all.iter().enumerate() {
             let area = Area::new(x + 2, y + 2 + i as i32 * 17, width - 4, 17);
             if page.over(area) {
-                page.fill(area, page.theme.accent);
+                let accent = page.theme.accent;
+                page.sheet.image.round_box(area.x as f64, area.y as f64, area.width as f64, area.height as f64, 4.0, accent);
             }
             let ink = if page.over(area) { page.theme.on } else { page.theme.text };
             page.sheet.write(name, x + 10, area.y + 5, width - 14, false, ink);
             page.spot(area, (MENU, i));
         }
     }
+}
+
+/// Of a sound or a video, as ffprobe tells, when it is there: nothing if not.
+fn media_of(path: &Path) -> Vec<(String, String)> {
+    let kinds = lemnis_apps::kinds(path, &lemnis_apps::Places::from_env());
+    if !kinds.iter().any(|k| k.starts_with("audio/") || k.starts_with("video/")) {
+        return Vec::new();
+    }
+    let shown = "format=duration:format_tags=title,artist,album:stream=width,height";
+    let Ok(out) = Command::new("ffprobe").args(["-v", "quiet", "-show_entries", shown, "-of", "default=nw=1"]).arg(path).output() else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let get = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).map(str::to_string);
+    let mut rows = Vec::new();
+    if let Some(seconds) = get("duration").and_then(|d| d.parse::<f64>().ok()) {
+        let s = seconds as u64;
+        rows.push(("Length".into(), if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }));
+    }
+    if let (Some(w), Some(h)) = (get("width"), get("height")) {
+        rows.push(("Picture".into(), format!("{w} × {h}")));
+    }
+    for (key, name) in [("TAG:title", "Title"), ("TAG:artist", "Artist"), ("TAG:album", "Album")] {
+        rows.extend(get(key).map(|v| (name.to_string(), v)));
+    }
+    rows
+}
+
+/// The programs in the scripts folder, by name: those made for other file
+/// managers there too.
+fn scripts() -> Vec<(String, PathBuf)> {
+    let share = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| places::home().join(".local/share"));
+    let mut all: Vec<(String, PathBuf)> = ["lemnis/scripts", "nautilus/scripts"].iter()
+        .flat_map(|d| fs::read_dir(share.join(d)).into_iter().flatten().flatten())
+        .filter(|e| e.path().is_file() && e.path().metadata().is_ok_and(|m| m.permissions().mode() & 0o111 != 0))
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+        .collect();
+    all.sort();
+    all.truncate(12);
+    all
 }
 
 /// What other apps understand of files that are copied.
@@ -2990,7 +3638,25 @@ fn holds(path: &Path, words: &str) -> bool {
 }
 
 fn things(n: usize) -> String {
-    if n == 1 { "1 thing".into() } else { format!("{n} things") }
+    if n == 1 { "1 item".into() } else { format!("{n} items") }
+}
+
+/// How the list says a date: the time today, Yesterday, the day of the week,
+/// the day and month, with the year when it is not this one.
+fn short_time(seconds: i64) -> String {
+    let now = work::when(unsafe { libc::time(std::ptr::null_mut()) } as i64);
+    let then = work::when(seconds);
+    let day = |t: &libc::tm| (t.tm_year as i64) * 366 + t.tm_yday as i64;
+    let ago = day(&now) - day(&then);
+    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    match ago {
+        0 => format!("{:02}:{:02}", then.tm_hour, then.tm_min),
+        1 => "Yesterday".into(),
+        2..=6 => DAYS[then.tm_wday as usize % 7].into(),
+        _ if then.tm_year == now.tm_year => format!("{} {}", MONTHS[then.tm_mon as usize % 12], then.tm_mday),
+        _ => format!("{} {} {}", MONTHS[then.tm_mon as usize % 12], then.tm_mday, then.tm_year + 1900),
+    }
 }
 
 fn time_of(seconds: i64) -> String {
@@ -3006,93 +3672,36 @@ fn entry_of(path: PathBuf) -> Option<Entry> {
     let stamp = meta.mtime();
     Some(Entry {
         name: path.file_name().map_or_else(|| path.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned()),
-        link, stamp, mtime: stamp, folder: meta.is_dir(), size: meta.len(), time: time_of(stamp), path, thrown: None, deep: false, items: None,
-        mode: meta.mode(), owner: meta.uid(), used: meta.atime(),
+        link, stamp, mtime: stamp, folder: meta.is_dir(), size: meta.len(), time: short_time(stamp), path, thrown: None, deep: false, items: None, note: String::new(), device: None, depth: 0, parent: None,
+        mode: meta.mode(), owner: meta.uid(), group: meta.gid(), used: meta.atime(),
         made: meta.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64),
     })
 }
 
+/// As GLib says sizes, as GNOME Files does: 4 bytes, 3.0 kB, 12.3 MB.
 fn sized(bytes: u64) -> String {
-    let mut size = bytes as f64;
-    for unit in ["B", "KB", "MB", "GB"] {
-        if size < 1000.0 {
-            return if size < 10.0 && unit != "B" { format!("{size:.1} {unit}") } else { format!("{size:.0} {unit}") };
+    if bytes < 1000 {
+        return if bytes == 1 { "1 byte".into() } else { format!("{bytes} bytes") };
+    }
+    let mut size = bytes as f64 / 1000.0;
+    for unit in ["kB", "MB", "GB", "TB"] {
+        if size < 1000.0 || unit == "TB" {
+            return format!("{size:.1} {unit}");
         }
         size /= 1000.0;
     }
-    format!("{size:.1} TB")
+    unreachable!()
 }
 
-/// The small picture before a name, of 11 by 12.
-fn sign(image: &mut Image, folder: u32, entry: &Entry, x: i32, y: i32) {
-    if image.smooth {
-        return sign_smooth(image, folder, entry, x as f64, y as f64, 1.0);
-    }
-    const INK: u32 = 0x17141f;
-    if entry.folder {
-        image.fill(x, y + 1, 5, 2, INK);
-        image.fill(x, y + 2, 12, 9, INK);
-        image.fill(x + 1, y + 2, 3, 1, folder);
-        image.fill(x + 1, y + 3, 10, 7, behind(folder));
-        image.fill(x + 1, y + 5, 10, 5, folder);
-    } else {
-        let colour = kind_colour(entry);
-        image.fill(x + 1, y, 7, 12, INK);
-        image.fill(x + 1, y + 2, 10, 10, INK);
-        image.fill(x + 2, y + 1, 5, 10, 0xf5f2fb);
-        image.fill(x + 2, y + 4, 8, 7, 0xf5f2fb);
-        image.fill(x + 7, y + 2, 2, 2, 0xbdb7cf);
-        image.fill(x + 2, y + 7, 8, 4, colour);
-    }
-    if entry.link {
-        image.fill(x - 1, y + 8, 5, 5, INK);
-        image.fill(x, y + 9, 3, 3, 0x67c6f2);
-    }
-}
-
-/// The same, smooth, `k` times as large: twelve of ours wide.
-fn sign_smooth(image: &mut Image, folder: u32, entry: &Entry, x: f64, y: f64, k: f64) {
-    let at = |v: f64| v * k;
-    let rb = |image: &mut Image, dx: f64, dy: f64, w: f64, h: f64, r: f64, c: u32| {
-        image.round_box(x + at(dx), y + at(dy), at(w), at(h), at(r), c);
-    };
-    if entry.folder {
-        rb(image, 0.5, 1.0, 5.0, 3.0, 1.0, lemnis_pixels::mix(behind(folder), 0x000000, 0.08));
-        rb(image, 0.5, 2.0, 11.5, 9.0, 1.2, behind(folder));
-        rb(image, 0.5, 4.5, 11.5, 6.5, 1.2, folder);
-    } else {
-        rb(image, 1.5, 0.5, 9.0, 11.0, 1.2, 0xc9c4d6);
-        rb(image, 2.0, 1.0, 8.0, 10.0, 0.9, 0xfbfafd);
-        rb(image, 3.0, 7.0, 6.0, 3.0, 0.6, kind_colour(entry));
-        for i in 0..2 {
-            rb(image, 3.0, 3.0 + i as f64 * 1.7, 4.5 - i as f64 * 1.5, 0.8, 0.4, 0xbdb7cf);
-        }
-    }
-    if entry.link {
-        rb(image, -1.0, 7.5, 5.0, 5.0, 2.5, 0x17141f);
-        rb(image, 0.0, 8.5, 3.0, 3.0, 1.5, 0x67c6f2);
-    }
-}
-
-/// Of the files of a kind, by their ends.
-/// What is behind the front of a folder: a deeper one of its colour; of the
-/// usual yellow, an orange.
-fn behind(folder: u32) -> u32 {
-    if folder == 0xffd25e { 0xf5a83a } else { lemnis_pixels::mix(folder, 0x000000, 0.16) }
-}
-
-fn kind_colour(entry: &Entry) -> u32 {
-    {
-        let end = entry.path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
-        match end.as_str() {
-            _ if crate::pictures::is_one(&entry.path) => 0x3fae6a,
-            "svg" | "avif" | "heic" | "tif" | "tiff" | "psd" | "xcf" => 0x3fae6a,
-            "mp4" | "mkv" | "webm" | "mov" | "avi" => 0x7b54c9,
-            "mp3" | "flac" | "ogg" | "opus" | "wav" | "m4a" => 0x2f6fd0,
-            "pdf" | "epub" => 0xe0475b,
-            "zip" | "gz" | "xz" | "zst" | "7z" | "rar" | "tar" | "bz2" => 0xf5822a,
-            "txt" | "md" | "odt" | "doc" | "docx" | "csv" | "ods" | "xlsx" => 0x67c6f2,
-            _ => 0xbdb7cf,
+/// The small picture before a name, 14 wide.
+fn sign(image: &mut Image, entry: &Entry, x: i32, y: i32) {
+    if let Some(picture) = crate::mimes::of(&entry.path, entry.folder) {
+        let side = 14;
+        image.put(&picture.drawn_at(side), x, y);
+        if entry.link {
+            if let Some(link) = crate::mimes::link() {
+                image.put(&link.drawn_at(side / 2 + 1), x + side / 2, y + side / 2);
+            }
         }
     }
 }
@@ -3114,7 +3723,10 @@ impl window::App for Files {
     }
 
     fn draw(&mut self, page: &mut Page) {
-        self.rows = ((page.height - self.top() - HEAD - self.foot()) / ROW).max(1) as usize;
+        self.row_h = page.theme.n(Num::ListRow);
+        self.row_gap = page.theme.n(Num::ListGap);
+        self.side_w = page.theme.n(Num::SideFiles);
+        self.rows = ((page.height - self.top() - HEAD - self.foot()) / self.pitch()).max(1) as usize;
         self.across = 1;
         if self.view == View::Grid {
             let (w, h) = self.cell();
@@ -3145,6 +3757,7 @@ impl window::App for Files {
         self.draw_asking(page);
         self.draw_conflict(page);
         self.draw_props(page);
+        self.draw_panel(page);
         self.draw_renaming(page);
         self.draw_picker(page);
         self.draw_menu(page);
@@ -3155,6 +3768,14 @@ impl window::App for Files {
         if let Some((_, all)) = self.menu.take() {
             if what == MENU {
                 self.act(all[i].0);
+            }
+            return;
+        }
+        if self.panel.is_some() {
+            match what {
+                PREF => self.prefer(i),
+                PANEL_CLOSE if i == 1 => {}
+                _ => self.panel = None,
             }
             return;
         }
@@ -3271,7 +3892,7 @@ impl window::App for Files {
         }
         (self.held, self.only) = (None, None);
         match (what, press.button) {
-            (ENTRY, Button::Left) if press.double && !press.held.ctrl && !press.held.shift => self.open(i),
+            (ENTRY, Button::Left) if (press.double || self.single) && !press.held.ctrl && !press.held.shift => self.open(i),
             (ENTRY, Button::Left) => {
                 self.trouble.clear();
                 let chosen = self.entry(i).is_some_and(|e| self.chosen.contains(&e.path));
@@ -3304,6 +3925,7 @@ impl window::App for Files {
                 Goal::Recent => self.go(Where::Recent),
                 Goal::Starred => self.go(Where::Starred),
                 Goal::Trash => self.go(Where::Trash),
+                Goal::Other => self.go(Where::Other),
                 Goal::Closed(device) => self.beside(move || Found::Opened(places::udisks("mount", &device))),
             },
             (EJECT, Button::Left) => {
@@ -3335,17 +3957,31 @@ impl window::App for Files {
             (TAB, Button::Right) => {
                 self.to_tab(i);
                 self.menu_at = press.at;
-                let all = [(Act::SameTab, "New tab"), (Act::CloseOthers, "Close the others"), (Act::TabLeft, "Move left"), (Act::TabRight, "Move right")];
+                let all = [(Act::SameTab, "New tab"), (Act::CloseOthers, "Close the others"), (Act::TabLeft, "Move left"), (Act::TabRight, "Move right"), (Act::TabOut, "Move to a new window")];
                 self.menu = Some((press.at, all.into_iter().map(|(a, n)| (a, n.to_string())).collect()));
             }
             (TAB, Button::Middle) | (TAB_CLOSE, Button::Left) => self.close_tab(i),
+            (TAB_LIST, Button::Left | Button::Right) => {
+                self.keep_tab();
+                let all = (0..self.tabs.len())
+                    .map(|n| (Act::TabTo(n), format!("{}{}", if n == self.tab { "• " } else { "  " }, Self::name_of(&self.tabs[n].here))))
+                    .collect();
+                self.menu = Some((press.at, all));
+            }
             (UP, Button::Left) => self.up(),
+            (CRUMB, Button::Left) if i == 0 => self.folder_menu((press.at.0, press.at.1 + 12)),
             (CRUMB, Button::Left) => {
                 let there = self.crumbs().swap_remove(i).1;
                 self.go(Where::Folder(there));
             }
+            (CRUMB, Button::Right) => {
+                self.crumb = Some(self.crumbs().swap_remove(i).1);
+                self.menu_at = press.at;
+                let all = vec![(Act::CrumbWindow, "Open in New Window"), (Act::CrumbTab, "Open in New Tab"), (Act::CrumbProps, "Properties")];
+                self.menu = Some((press.at, all.into_iter().map(|(a, n)| (a, n.to_string())).collect()));
+            }
             (PATH, Button::Left) => self.write_address(),
-            (PATH | CRUMB, Button::Right) => self.field_menu(press.at, true),
+            (PATH, Button::Right) => self.field_menu(press.at, true),
             (SEARCH_HOW, Button::Left | Button::Right) => {
                 let back = press.button == Button::Right;
                 let turn = |v: usize, n: usize| if back { (v + n - 1) % n } else { (v + 1) % n };
@@ -3358,15 +3994,18 @@ impl window::App for Files {
                 self.arrange();
             }
             (VIEW, Button::Left) => self.set_view(if self.view == View::List { View::Grid } else { View::List }),
-            (SORT, Button::Right) => {
-                self.menu_at = press.at;
-                let all = COLUMNS.iter().enumerate().map(|(n, (sort, _, title, _))| {
-                    let mark = if self.columns.contains(sort) { "[x]" } else { "[ ]" };
-                    let title = if *sort == Sort::Time { "Changed" } else { title };
-                    (Act::Column(n), format!("{mark} {title}"))
-                }).collect();
-                self.menu = Some((press.at, all));
+            (SIDE_BTN, Button::Left) => self.side_shown = !self.side_shown,
+            (CONNECT, Button::Left) => self.act(Act::Server),
+            (TRASH_EMPTY, Button::Left) => self.act(Act::EmptyTrash),
+            (TOAST_UNDO, Button::Left) => {
+                self.toast = None;
+                self.act(Act::Undo);
             }
+            (EXPAND, Button::Left) => self.expand(i, None),
+            (SEARCH_BTN, Button::Left) => self.toggle_search(),
+            (MAIN_MENU, Button::Left) => self.main_menu((press.at.0 - 130, press.at.1 + 14)),
+            (VIEW_MENU, Button::Left) => self.view_menu((press.at.0 - 120, press.at.1 + 14)),
+            (SORT, Button::Right) => self.column_menu(press.at),
             (SORT, Button::Left) => {
                 let sort = if i == 0 { Sort::Name } else { COLUMNS[i - 1].0 };
                 // The largest and the latest are what one looks for.
@@ -3418,7 +4057,7 @@ impl window::App for Files {
         let (w, h) = (picture.width, picture.height);
         picture.fill(0, 0, w, h, 0x17141f);
         picture.fill(1, 1, w - 2, h - 2, 0xf5f2fb);
-        sign(&mut picture, 0xffd25e, first, 4, 3);
+        sign(&mut picture, first, 3, 2);
         font::write(&mut picture, &name, 19, 6, 0x17141f);
         self.dragged = self.chosen_paths();
         self.wants.push(Want::Drag(given(&self.dragged, "copy"), picture));
@@ -3469,6 +4108,12 @@ impl window::App for Files {
                     field::Done::Escape => self.renaming = None,
                     done => self.field_done(done),
                 }
+            }
+            return;
+        }
+        if self.panel.is_some() {
+            if matches!(key, Key::Escape | Key::Enter) {
+                self.panel = None;
             }
             return;
         }
@@ -3547,6 +4192,7 @@ impl window::App for Files {
                 (_, field::Done::Escape) => {
                     self.search = Field::default();
                     self.searching = false;
+                    self.search_open = false;
                     self.arrange();
                 }
                 (Key::Up | Key::Down | Key::Home | Key::End, _) | (_, field::Done::Not) => {
@@ -3575,6 +4221,8 @@ impl window::App for Files {
             Key::Letter('t' | 'T') if held.ctrl => self.new_tab(self.here.clone()),
             Key::Letter('w' | 'W') if held.ctrl => self.close_tab(self.tab),
             Key::Letter('d' | 'D') if held.ctrl => self.act(Act::Bookmark),
+            Key::Letter(',') if held.ctrl => self.act(Act::Preferences),
+            Key::Letter('?' | '/') if held.ctrl => self.act(Act::Shortcuts),
             Key::PageUp if held.ctrl && held.shift => self.move_tab(-1),
             Key::PageDown if held.ctrl && held.shift => self.move_tab(1),
             Key::PageUp if held.ctrl => self.to_tab((self.tab + self.tabs.len() - 1) % self.tabs.len()),
@@ -3582,11 +4230,39 @@ impl window::App for Files {
             Key::Letter(c @ '1'..='9') if held.alt => self.to_tab(c as usize - '1' as usize),
             Key::Letter('0') if held.alt => self.to_tab(self.tabs.len() - 1),
             Key::F9 => self.side_shown = !self.side_shown,
+            Key::F10 if held.shift => {
+                if !self.chosen.is_empty() {
+                    let at = self.entry_area(self.at).map_or((self.side() + 40, self.top() + 20), |a| (a.x + 40, a.y + 10));
+                    self.open_menu(at, true);
+                } else {
+                    self.open_menu((self.side() + 40, self.top() + 30), false);
+                }
+            }
             Key::Letter('1') if held.ctrl => self.set_view(View::List),
             Key::Letter('2') if held.ctrl => self.set_view(View::Grid),
             Key::Letter('+' | '=') if held.ctrl => self.zoom_by(1),
             Key::Letter('-') if held.ctrl => self.zoom_by(-1),
             Key::Letter('0') if held.ctrl => self.zoom_by(2 - self.zoom as isize),
+            Key::Right if self.view == View::List && !held.alt && self.expandable && matches!(self.here, Where::Folder(_)) => {
+                let row = self.at;
+                match self.entry(row).filter(|e| e.folder) {
+                    Some(e) if !self.expanded.contains(&e.path) => self.expand(row, Some(true)),
+                    Some(_) => self.step(at + 1, held),
+                    None => {}
+                }
+            }
+            Key::Left if self.view == View::List && !held.alt && self.expandable && matches!(self.here, Where::Folder(_)) => {
+                let row = self.at;
+                match self.entry(row) {
+                    Some(e) if e.folder && self.expanded.contains(&e.path) => self.expand(row, Some(false)),
+                    Some(Entry { parent: Some(parent), .. }) => {
+                        if let Some(up) = self.shown.iter().position(|i| self.all[*i].path == *parent) {
+                            self.step(up as isize, held);
+                        }
+                    }
+                    _ => {}
+                }
+            }
             Key::Left if self.view == View::Grid && !held.alt => self.step(at - 1, held),
             Key::Right if self.view == View::Grid && !held.alt => self.step(at + 1, held),
             Key::Up if self.view == View::Grid && !held.alt => self.step(at - self.across as isize, held),
@@ -3608,12 +4284,25 @@ impl window::App for Files {
                 'z' if held.shift => self.act(Act::Redo),
                 'z' => self.act(Act::Undo),
                 'y' => self.act(Act::Redo),
-                'm' => self.act(Act::Link),
+                'm' if held.shift => self.act(Act::Link),
+                'm' => self.act(Act::PasteLink),
+                '.' => self.act(Act::Terminal),
+                'f' if held.shift => {
+                    self.how.here_only = false;
+                    self.search_open = true;
+                    self.searching = true;
+                }
                 'i' if held.shift => self.act(Act::Invert),
                 'i' => self.act(Act::Properties),
                 's' => self.act(Act::Matching),
                 _ => {}
             },
+            Key::Letter('/' | '~') if !held.alt && !held.ctrl && self.folder().is_some() && self.search.text.is_empty() => {
+                let Key::Letter(c) = key else { return };
+                self.writing = Some((Writing::Path, Field::new(&c.to_string())));
+            }
+            Key::Home if held.alt => self.go(Where::Folder(places::home())),
+            Key::Down if held.alt => self.act(Act::Open),
             Key::Left if held.alt => self.back(),
             Key::Right if held.alt => self.ahead(),
             Key::Up if held.alt => self.up(),
@@ -3633,15 +4322,23 @@ impl window::App for Files {
             Key::Back if self.search.text.is_empty() => self.up(),
             Key::Back => {
                 self.searching = true;
+                self.search_open = true;
                 return self.typed(key, held);
             }
-            Key::Escape if !self.search.text.is_empty() => {
+            Key::Escape if !self.search.text.is_empty() || self.search_open => {
                 self.search = Field::default();
+                self.search_open = false;
+                self.searching = false;
                 self.arrange();
             }
             Key::Escape => self.chosen.clear(),
+            Key::Letter('f' | 'F') if held.ctrl => {
+                self.search_open = true;
+                self.searching = true;
+            }
             Key::Letter(c) if !held.alt && (c != ' ' || !self.search.text.is_empty()) => {
                 self.searching = true;
+                self.search_open = true;
                 let end = self.search.text.len();
                 self.search.choose(end..end);
                 return self.typed(key, held);
@@ -3651,6 +4348,10 @@ impl window::App for Files {
     }
 
     fn wheel(&mut self, steps: f64, at: (i32, i32), held: Held) {
+        if self.panel == Some(Panel::Shortcuts) {
+            self.panel_first = (self.panel_first as f64 + steps.signum() * 3.0).max(0.0) as usize;
+            return;
+        }
         if held.ctrl && self.view == View::Grid {
             return self.zoom_by(if steps < 0.0 { 1 } else { -1 });
         }
@@ -3663,6 +4364,10 @@ impl window::App for Files {
 
     fn heard(&mut self) -> bool {
         let mut new = self.work.is_some() | self.thumbs.heard();
+        if self.toast.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(7)) {
+            self.toast = None;
+            new = true;
+        }
         let how = self.how_now();
         if how != self.searched {
             if how.text != self.searched.text && how.text.len() > 1 && self.changed_at.elapsed() < Duration::from_millis(250) {
@@ -3679,6 +4384,13 @@ impl window::App for Files {
                 Found::Work(done) => {
                     self.work = None;
                     let task = self.task.take();
+                    if let (Some(Task::Trash(paths)), None) = (&task, &done.trouble) {
+                        let said = match paths.as_slice() {
+                            [one] => format!("“{}” moved to trash", one.file_name().unwrap_or_default().to_string_lossy()),
+                            all => format!("{} files moved to trash", all.len()),
+                        };
+                        self.toast = Some((said, Instant::now()));
+                    }
                     if let Some(trouble) = done.trouble {
                         if let (true, Some(task @ Task::Extract { .. })) = (trouble.contains(work::LOCKED), task) {
                             self.writing = Some((Writing::Password(task), Field::secret()));
@@ -3701,6 +4413,10 @@ impl window::App for Files {
                     self.awaited = done.made.into_iter().filter(|p| p.parent() == here.as_deref()).collect();
                     self.read();
                     self.awaited.clear();
+                    if !self.later.is_empty() {
+                        let next = self.later.remove(0);
+                        self.work(next);
+                    }
                 }
                 Found::Apps(apps) => self.apps = apps,
                 Found::Deep(count, found, end) if count == self.search_count => {
@@ -3722,6 +4438,12 @@ impl window::App for Files {
                 Found::Disks(disks) => self.disks = disks,
                 Found::Opened(Err(e)) => self.trouble = e,
                 Found::Opened(Ok(())) => {}
+                Found::Connected(Err(e)) => self.trouble = e,
+                Found::Connected(Ok(path)) => {
+                    self.trouble.clear();
+                    self.places = places::all(&self.disks);
+                    self.go(Where::Folder(path));
+                }
             }
         }
         let places = places::all(&self.disks);
@@ -3742,6 +4464,9 @@ impl window::App for Files {
     }
 
     fn every(&self) -> Option<Duration> {
+        if self.toast.is_some() {
+            return Some(Duration::from_millis(300));
+        }
         let waiting = self.how_now() != self.searched;
         Some(Duration::from_millis(if waiting { 120 } else { 700 }))
     }
@@ -3755,6 +4480,10 @@ impl window::App for Files {
             return (window::TEXT, false);
         }
         (&["x-special/gnome-copied-files", "text/uri-list"], true)
+    }
+
+    fn keys_held(&mut self, held: Held) {
+        self.drop_keys = held;
     }
 
     fn given(&mut self, kind: &'static str, data: Vec<u8>, at: Option<(i32, i32)>) {
@@ -3772,12 +4501,16 @@ impl window::App for Files {
         let paths: Vec<PathBuf> = text.lines().filter_map(work::from_link).collect();
         let Some(to) = at.map_or_else(|| self.folder().map(Path::to_path_buf), |at| self.folder_at(at)) else { return };
         // Own things are moved from place to place, others' stay where they are.
+        let keys = std::mem::take(&mut self.drop_keys);
         let own = at.is_some() && !self.dragged.is_empty() && paths == self.dragged;
         self.dragged.clear();
-        if paths.is_empty() || own && paths.iter().all(|p| p.parent() == Some(&to)) || own && paths.contains(&to) {
+        if paths.is_empty() || own && !keys.ctrl && !keys.alt && paths.iter().all(|p| p.parent() == Some(&to)) || own && paths.contains(&to) {
             return;
         }
-        let moves = own || at.is_none() && text.starts_with("cut\n");
+        let moves = if at.is_some() && keys.ctrl { false } else if at.is_some() && keys.shift { true } else { own || at.is_none() && text.starts_with("cut\n") };
+        if at.is_some() && keys.alt && !keys.ctrl && !keys.shift {
+            self.paste_as = Some(PasteAs::Link);
+        }
         match self.paste_as.take() {
             Some(PasteAs::Link) => self.work(Task::Link(paths, to)),
             Some(PasteAs::Into(folder)) => self.transfer(moves, paths, folder),
@@ -3857,7 +4590,7 @@ mod tests {
 
     #[test]
     fn sizes() {
-        assert_eq!([sized(0), sized(999), sized(1500), sized(25_000_000), sized(3_200_000_000_000)], ["0 B", "999 B", "1.5 KB", "25 MB", "3.2 TB"]);
+        assert_eq!([sized(0), sized(999), sized(1500), sized(25_000_000), sized(3_200_000_000_000)], ["0 bytes", "999 bytes", "1.5 kB", "25.0 MB", "3.2 TB"]);
     }
 
     #[test]
@@ -3867,5 +4600,37 @@ mod tests {
             let text = String::from_utf8_lossy(data).into_owned();
             assert_eq!(text.lines().filter_map(work::from_link).collect::<Vec<_>>(), paths);
         }
+    }
+}
+
+#[cfg(test)]
+mod media_tests {
+    use super::*;
+
+    #[test]
+    fn a_sound_tells_its_length() {
+        if Command::new("ffprobe").arg("-version").output().is_err() {
+            return;
+        }
+        // One second of silence, as a WAV made here.
+        let rate = 8000u32;
+        let mut wav = Vec::new();
+        wav.extend(b"RIFF");
+        wav.extend((36 + rate).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend([1, 0, 1, 0]);
+        wav.extend(rate.to_le_bytes());
+        wav.extend(rate.to_le_bytes());
+        wav.extend([1, 0, 8, 0]);
+        wav.extend(b"data");
+        wav.extend(rate.to_le_bytes());
+        wav.extend(vec![128u8; rate as usize]);
+        let file = std::env::temp_dir().join(format!("lemnis-media-{}.wav", std::process::id()));
+        fs::write(&file, wav).unwrap();
+        let rows = media_of(&file);
+        fs::remove_file(file).unwrap();
+        assert_eq!(rows.first().map(|r| r.0.as_str()), Some("Length"));
+        assert_eq!(rows[0].1, "0:01");
     }
 }

@@ -5,6 +5,7 @@ pub mod ask;
 pub mod bar;
 pub mod dock;
 pub mod font;
+pub mod finder;
 pub mod icon;
 #[cfg(test)]
 mod knobs;
@@ -72,8 +73,6 @@ pub struct Image {
     high: i32,
     /// Edges drawn smooth, not in steps.
     pub smooth: bool,
-    /// How far across a leaning side goes for each one down.
-    pub slope: f64,
     /// 0xAARRGGBB, row by row.
     pixels: Vec<u32>,
 }
@@ -89,14 +88,14 @@ impl Image {
         let density = density.clamp(0.25, 16.0);
         let side = |v: i32| ((v as f64 * density).round() as i32).max(1);
         let (wide, high) = (side(width), side(height));
-        Self { width, height, density, wide, high, smooth: false, slope: 0.5, pixels: vec![0; (wide * high) as usize] }
+        Self { width, height, density, wide, high, smooth: false, pixels: vec![0; (wide * high) as usize] }
     }
 
     /// From 0xAARRGGBB, row by row.
     pub fn from_pixels(width: i32, height: i32, pixels: Vec<u32>) -> Option<Self> {
         let right = width > 0 && height > 0 && pixels.len() == (width * height) as usize;
         let (wide, high, density, smooth) = (width, height, 1.0, false);
-        right.then_some(Self { width, height, density, wide, high, smooth, slope: 0.5, pixels })
+        right.then_some(Self { width, height, density, wide, high, smooth, pixels })
     }
 
     pub fn density(&self) -> f64 {
@@ -346,49 +345,6 @@ impl Image {
                 self.blend(px, py, colour, from + (to - from) * t / length.max(1) as f32);
             }
         }
-    }
-
-    /// Dots that grow fewer along a length, for shades there are no colours
-    /// for: `t` is how many, from 0 to 1.
-    pub fn dotted(x: i32, y: i32, t: f32) -> bool {
-        const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
-        (BAYER[(y & 3) as usize][(x & 3) as usize] as f32) / 16.0 < t
-    }
-
-    /// The mark of what is chosen: a line around, a square on each corner.
-    pub fn handles(&mut self, x: i32, y: i32, width: i32, height: i32, colour: Colour) {
-        self.fill(x, y, width, 1, colour);
-        self.fill(x, y + height - 1, width, 1, colour);
-        self.fill(x, y, 1, height, colour);
-        self.fill(x + width - 1, y, 1, height, colour);
-        for px in [x - 2, x + width - 3] {
-            for py in [y - 2, y + height - 3] {
-                self.fill(px, py, 5, 5, colour);
-            }
-        }
-    }
-
-    /// A box that leans to the right, as fast things do: in steps, or smooth.
-    pub fn lean(&mut self, x: i32, y: i32, width: i32, height: i32, colour: Colour) {
-        if !self.smooth {
-            for i in 0..height {
-                self.fill(x + ((height - 1 - i) as f64 * self.slope) as i32, y + i, width, 1, colour);
-            }
-            return;
-        }
-        // Its sides go across as far for each one down as the steps do.
-        let (d, slope) = (self.density, self.slope);
-        let (top, bottom) = (y as f64 * d, (y + height) as f64 * d);
-        let left = |py: f64| (x as f64 + (height as f64 - (py / d - y as f64)) * slope) * d;
-        let w = width as f64 * d;
-        // How far a pixel is from a side, across it rather than along the row.
-        let slant = (1.0f64 + slope * slope).sqrt();
-        let (x0, x1) = (x as f64, (x + width) as f64 + height as f64 * slope);
-        self.fill_shape((x0, y as f64, x1, (y + height) as f64), colour, |px, py| {
-            let l = left(py);
-            let across = ((l - px).max(px - l - w)) / slant;
-            across.max(top - py).max(py - bottom)
-        });
     }
 
     /// The pixels as they lie in memory: blue, green, red, alpha; the colours

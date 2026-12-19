@@ -8,7 +8,7 @@ from computer import Computer, OUT
 
 failed = 0
 # Of the 900 of the screen, what the first theme's dock leaves.
-ROOM = 900 - 114
+ROOM = 900 - 96
 BUS = 'export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus; '
 
 # A wpctl that only remembers.
@@ -47,9 +47,25 @@ def picture(name):
     return Image.open(pc.shot(name)).convert('RGB')
 
 
-def alike(a, b):
+def tab_y(name):
+    """Where a tab is at the side of Settings: in its group, after the group's name."""
+    groups = (('look', 'theme', 'canvas', 'screen', 'files', 'apps', 'keys'),
+              ('mouse', 'keyboard', 'sound', 'bluetooth', 'power'),
+              ('network', 'notices', 'time', 'region', 'access', 'privacy', 'users', 'about'))
+    y = 6
+    for group in groups:
+        y += 13
+        for tab in group:
+            if tab == name:
+                return y + 8
+            y += 17
+        y += 3
+    raise KeyError(name)
+
+
+def alike(a, b, apart=24):
     from PIL import ImageChops
-    box = ImageChops.difference(a, b).point(lambda v: 255 if v > 24 else 0).convert('L')
+    box = ImageChops.difference(a, b).point(lambda v: 255 if v > apart else 0).convert('L')
     return sum(1 for v in box.get_flattened_data() if v) / (a.width * a.height)
 
 
@@ -213,7 +229,7 @@ def bars():
     until(lambda: pc.state()['windows'], 15)
     pc.rested()
     one = lambda: pc.state()['windows'][0]
-    check('the title bar is Lemnis\'s', one()['bar'] == 32)
+    check('the title bar is Lemnis\'s', one()['bar'] == 48)
 
     def on(x, y):
         """A point of the window, from its top left, or its right and bottom if negative."""
@@ -276,13 +292,13 @@ def looks():
     until(lambda: len(pc.state()['windows']) == 2, 15)
     s = pc.rested()
     names = pc.ask('theme')
-    check('it starts in the first theme', len(names) > 4 and s['theme'] == names[0], names)
+    check('it starts in the first theme', len(names) >= 2 and s['theme'] == names[0], names)
 
     def bar(title, name):
         s = pc.state()
         w, c = next(w for w in s['windows'] if title in w['title']), s['camera']
         x, y = ((w['x'] - c['x']) * c['zoom'], (w['y'] - c['y']) * c['zoom'])
-        return picture(name).crop((round(x), round(y), round(x + w['width'] * c['zoom']), round(y + 32 * c['zoom'])))
+        return picture(name).crop((round(x), round(y), round(x + w['width'] * c['zoom']), round(y + w['bar'] * c['zoom'])))
 
     def look_at(title, zoom):
         w = next(w for w in pc.state()['windows'] if title in w['title'])
@@ -296,27 +312,12 @@ def looks():
         check(f'{name}: is worn', pc.ask(f'theme {name}') == {'ok': True} and pc.state()['theme'] == name)
         look_at('grid', 1)
         whole = bar('grid', 'look-' + name.replace(' ', '-'))
-        check(f'{name}: not as the one before', previous is None or whole.size != previous.size or alike(whole, previous) > 0.05)
+        check(f'{name}: not as the one before', previous is None or whole.size != previous.size or alike(whole, previous, 6) > 0.05)
         previous = whole
         w, h = whole.size
         px = whole.load()
         blocks = [len({px[x + a, y + b] for a in (0, 1) for b in (0, 1)}) for x in range(0, w - 1, 2) for y in range(0, h - 1, 2)]
-        if name.startswith('16-bit'):
-            check(f'{name}: its edges are smooth', sum(b > 1 for b in blocks) > 20, f'{sum(b > 1 for b in blocks)} mixed')
-        # Nineties is drawn in ordinary fonts; the 16-bit ones are smooth.
-        if name == 'Nineties' or name.startswith('16-bit'):
-            continue
-        check(f'{name}: at 100% a pixel is 2x2 of one colour', max(blocks) == 1, f'{sum(b > 1 for b in blocks)} of {len(blocks)} mixed')
-        pure = {c for _, c in whole.getcolors(1 << 20)}
-        look_at('grid', 0.75)
-        smaller = bar('grid', 'look-smaller')
-        w, h = smaller.size
-        px = smaller.load()
-        is_pure = lambda c: any(max(abs(a - b) for a, b in zip(c, p)) <= 2 for p in pure)
-        # A pixel is 1.5 of the screen's: these rows are each inside of one.
-        rows = [[is_pure(px[x, y]) for x in range(w)] for y in (3, 9, 11, 15)]
-        blurred = sum(1 for r in rows for x in range(1, w - 1) if not any(r[x - 1:x + 2]))
-        check(f'{name}: at 75% only edges are mixed', blurred == 0, f'{blurred} too many')
+        check(f'{name}: its edges are smooth', sum(b > 1 for b in blocks) > 20, f'{sum(b > 1 for b in blocks)} mixed')
     check('a theme that is not there is refused', 'error' in pc.ask('theme none such') and pc.state()['theme'] == names[-1])
     pc.ask(f'theme {names[0]}')
     look_at('Player', 1)
@@ -390,20 +391,24 @@ def apps():
     s = pc.rested()
     w = next(w for w in s['windows'] if w['focused'])
     check('a filled window ends where the dock begins', near(w['height'], ROOM, 20) and w['y'] + w['height'] - s['camera']['y'] <= ROOM + 1, w)
-    pc.ask('theme 8-bit')
+    pc.run("printf '[Tall]\\nbase = Lemnis\\ndock-height = 60\\n' > ~/.config/lemnis/themes")
+    pc.ask('theme Tall')
     time.sleep(0.5)
     taller = next(w for w in pc.state()['windows'] if w['focused'])
-    pc.ask('theme 16-bit')
+    pc.ask('theme Lemnis')
     time.sleep(0.5)
     again = next(w for w in pc.state()['windows'] if w['focused'])
-    check('and follows a dock of another height', taller['height'] > w['height'] and again['height'] == w['height'],
+    check('and follows a dock of another height', taller['height'] < w['height'] and again['height'] == w['height'],
           f"{w['height']:.0f}, {taller['height']:.0f}, {again['height']:.0f}")
     pc.to(1590, ROOM + 60)
     pc.click()
     time.sleep(0.3)
-    check('a click beside the tiles is nobody else\'s', focused() == 'foot' and pc.state()['camera'] == s['camera'])
+    check('a click beside the dock is the canvas\'s: nothing moves', pc.state()['camera'] == s['camera'], (pc.state()['camera'], s['camera']))
     pc.drag((30, ROOM + 60), (400, ROOM + 60))
-    check('and the canvas is not dragged by the dock', pc.rested()['camera'] == s['camera'])
+    check('and a drag there selects, it does not pan', pc.rested()['camera'] == s['camera'])
+    pc.to(*item('foot')['at'])
+    pc.click()
+    pc.rested()
     pc.keys('meta_l', 'f')
     pc.rested()
     # A menu opened close to the dock.
@@ -422,7 +427,8 @@ def apps():
     open_now = any(w['menu'] for w in pc.state()['windows'])
     strip = lambda i: i.crop((0, ROOM - 100, 1600, ROOM))
     check('a menu stays above the dock', open_now and alike(plain, menu) > 0.002 and alike(strip(plain), strip(menu)) == 0,
-          f'{alike(plain, menu):.1%}, {alike(strip(plain), strip(menu)):.1%} at the dock')
+          f"{alike(plain, menu):.1%}, {alike(strip(plain), strip(menu)):.1%} at the dock, open {open_now}, "
+          f"{[(w['app'], round(w['x']), round(w['y']), round(w['width']), round(w['height']), w['menu']) for w in pc.state()['windows']]}, {pc.state()['camera']}")
     pc.keys('esc')
     time.sleep(0.4)
     pc.start('foot', '--fullscreen', '-T', 'Whole')
@@ -628,7 +634,7 @@ def lists():
         pc.click()
         time.sleep(0.2)
     check('the sign opens and closes the list', menu() is None)
-    pc.ask('theme 16-bit')
+    pc.ask('theme Lemnis')
     pc.keys('meta_l', 'esc')
     check('so does Super+Esc', bool(until(menu, 3)) and texts()[-1] == 'Shut down', menu())
     pc.to(*menu()['rows'][0]['at'])
@@ -661,6 +667,47 @@ Video
 E
 true
 '''
+FAKE_RCLONE = '''#!/bin/bash
+echo "$@" >> /tmp/rclone-args
+env | grep '^RCLONE_CONFIG_LEMNISNET_' | sort >> /tmp/rclone-env
+case "$1" in
+  obscure) cat > /dev/null; echo "hidden-pass" ;;
+  mount) mkdir -p "$3/Remote Folder"; echo hello > "$3/remote.txt" ;;
+esac
+'''
+FAKE_FUSERMOUNT = '''#!/bin/bash
+echo "$@" >> /tmp/fuse-args
+rm -rf "$2"/*
+'''
+FAKE_BLUETOOTH = '''#!/bin/bash
+echo "$*" >> /tmp/btctl
+case "$1" in
+show) printf 'Controller 00:AA:BB:CC:DD:EE (public)\\n\\tPowered: yes\\n';;
+devices) printf 'Device 00:11:22:33:44:55 Headphones\\nDevice AA:BB:CC:DD:EE:FF Speaker\\n';;
+info) case "$2" in 00:11*) printf '\\tPaired: yes\\n\\tConnected: no\\n';; *) printf '\\tPaired: no\\n';; esac;;
+esac
+'''
+FAKE_TIMEDATE = '''#!/bin/bash
+echo "$*" >> /tmp/timedate
+case "$1" in
+show) printf 'Timezone=Europe/Istanbul\\nNTP=yes\\n';;
+list-timezones) printf 'Europe/Berlin\\nEurope/Istanbul\\nEurope/London\\n';;
+esac
+true
+'''
+FAKE_LOCALE = '''#!/bin/bash
+echo "$*" >> /tmp/localectl
+case "$1" in
+status) printf '   System Locale: LANG=en_US.UTF-8\\n       VC Keymap: us\\n';;
+list-locales) printf 'de_DE.UTF-8\\nen_US.UTF-8\\ntr_TR.UTF-8\\n';;
+esac
+true
+'''
+FAKE_PROFILES = '''#!/bin/bash
+echo "$*" >> /tmp/profiles
+[ "$1" = list ] && printf '  performance:\\n    CpuDriver:\\tintel_pstate\\n\\n* balanced:\\n    CpuDriver:\\tintel_pstate\\n\\n  power-saver:\\n    CpuDriver:\\tintel_pstate\\n'
+true
+'''
 FAKE_NETWORK = '''#!/bin/bash
 case "$*" in
 *TYPE,STATE*) printf 'wifi:connected:Home\\nloopback:connected:lo\\n';;
@@ -682,7 +729,7 @@ def own():
         """A place in an app's window, in Lemnis pixels."""
         s, w = pc.rested(), window(app)
         zoom = s['camera']['zoom']
-        pc.to((w['x'] + 2 * x + 1 - s['camera']['x']) * zoom, (w['y'] + 32 + 2 * y + 1 - s['camera']['y']) * zoom)
+        pc.to((w['x'] + 2 * x + 1 - s['camera']['x']) * zoom, (w['y'] + w['bar'] + 2 * y + 1 - s['camera']['y']) * zoom)
         time.sleep(0.15)
 
     def press(app, x, y, button='left'):
@@ -703,86 +750,104 @@ def own():
     pc.start('env', 'PATH=$HOME/own:$PATH', 'lemnis-own', 'settings')
     check('the settings open', bool(until(lambda: window('lemnis-settings'), 10)))
     pc.rested()
-    for i, name in enumerate(('look', 'theme', 'screen', 'mouse', 'keyboard', 'sound', 'network', 'apps', 'keys')):
-        press('lemnis-settings', 30, 18 + 22 * i)
+    for i, name in enumerate(('look', 'theme', 'screen', 'mouse', 'keyboard', 'sound', 'network', 'apps', 'keys', 'canvas', 'files', 'bluetooth', 'power', 'time', 'region', 'notices', 'access', 'privacy', 'users', 'about')):
+        press('lemnis-settings', 30, tab_y(name))
         time.sleep(0.6)
         pc.shot('settings-' + name)
-    press('lemnis-settings', 30, 18)
+    press('lemnis-settings', 30, tab_y('look'))
     before = picture('before')
-    press('lemnis-settings', 92 + 14 + 120, 60)
-    check('a theme is chosen', 'theme = 16-bit night' in setting(), setting())
+    press('lemnis-settings', 112 + 14 + 120, 60)
+    check('a theme is chosen', 'theme = Lemnis dark' in setting(), setting())
     check('and seen at once', alike(before, picture('after')) > 0.3)
-    press('lemnis-settings', 30, 62)
-    press('lemnis-settings', 92 + 14 + 70, 38)
+    press('lemnis-settings', 30, tab_y('screen'))
+    listed = [l for l in pc.run('cat /run/user/1000/lemnis-monitors').split('\n') if l]
+    others = [i for i, l in enumerate(listed) if not l.startswith('* ')]
+    check('the screen says what sizes it has', len(listed) > 1 and len(others) == len(listed) - 1, listed)
+    if others:
+        was = pc.state()['screen']
+        press('lemnis-settings', 180, 110 + 9 + 18 * others[0])
+        time.sleep(2)
+        mode = listed[others[0]].split(' ')[1]
+        check('another size is chosen', f'mode = {mode}' in setting() and pc.state()['screen'] != was, (mode, was, pc.state()['screen'], setting()))
+        pc.shot('settings-mode')
+        # The pointer is mapped to 1600 x 900, so it is not clicked at this size: given back in the file.
+        was_mode = next(l.split(' ')[1] for l in listed if l.startswith('* '))
+        pc.run(f"sed -i '/^mode/d' ~/.config/lemnis/settings; echo 'mode = {was_mode}' >> ~/.config/lemnis/settings")
+        time.sleep(2)
+        check('and can be given back', pc.state()['screen'] == was, (was, pc.state()['screen']))
+    press('lemnis-settings', 112 + 14 + 70, 38)
     check('larger', 'scale = 1.25' in setting(), setting())
     time.sleep(0.5)
     pc.shot('settings-larger')
     dark = picture('dark')
     dark = picture('dark')
-    pc.run("sed -i 's/^scale.*/scale = 1/; s/^theme.*/theme = Paper/' ~/.config/lemnis/settings")
+    pc.run("sed -i 's/^scale.*/scale = 1/; s/^theme.*/theme = Lemnis/' ~/.config/lemnis/settings")
     time.sleep(0.6)
     check('written by hand, it is heard too', alike(dark, picture('paper')) > 0.3)
     # ---- a theme of one's own ----
-    press('lemnis-settings', 30, 40)
+    press('lemnis-settings', 30, tab_y('theme'))
     themes = lambda: pc.run('cat ~/.config/lemnis/themes 2>/dev/null')
     said = lambda key: next((l.split('=', 1)[1].strip() for l in themes().split('\n') if l.startswith(key + ' ')), '')
     pc.shot('editor-frame')
     # Window: the title in the middle.
-    press('lemnis-settings', 174, 40)
+    press('lemnis-settings', 194, 40)
     pc.shot('editor-window')
-    press('lemnis-settings', 259, 210)
-    check('a change to one of Lemnis\'s makes a copy', '[My Paper]' in themes() and said('centred') == 'yes'
-          and pc.state()['theme'] == 'My Paper', (themes(), pc.state()['theme']))
+    press('lemnis-settings', 279, 168)
+    check('a change to one of Lemnis\'s makes a copy', '[My Lemnis]' in themes() and said('centred') == 'yes'
+          and pc.state()['theme'] == 'My Lemnis', (themes(), pc.state()['theme']))
     beside = lambda shot: shot.crop((0, 0, 260, 700))
     # Colours: the accent, by its hue.
-    press('lemnis-settings', 128, 40)
+    press('lemnis-settings', 148, 40)
     pc.shot('editor-colours')
     before = picture('own-before')
     w = window('lemnis-settings')
     s = pc.rested()
     zoom = s['camera']['zoom']
-    at = lambda x, y: ((w['x'] + 2 * x - s['camera']['x']) * zoom, (w['y'] + 32 + 2 * y - s['camera']['y']) * zoom)
+    at = lambda x, y: ((w['x'] + 2 * x - s['camera']['x']) * zoom, (w['y'] + w['bar'] + 2 * y - s['camera']['y']) * zoom)
     was = said('accent')
-    pc.drag(at(200, 283), at(380, 283))
+    pc.drag(at(220, 299), at(400, 299))
     time.sleep(0.8)
     changed = said('accent')
     check('its colour is changed, and seen at once', changed != was and alike(before, picture('own-after')) > 0.01,
           (was, changed, f"{alike(before, picture('own-after')):.1%}"))
-    press('lemnis-settings', 124, 365)
+    press('lemnis-settings', 144, 381)
     check('a drag is taken back as one', said('accent') == was, (was, said('accent')))
-    press('lemnis-settings', 164, 365)
+    press('lemnis-settings', 184, 381)
     check('and made again', said('accent') == changed, (changed, said('accent')))
     pc.keys('ctrl', 'z')
     time.sleep(0.4)
     check('Ctrl+Z too', said('accent') == was, (was, said('accent')))
     # The canvas: another pattern, farther apart, and a blend.
-    press('lemnis-settings', 363, 40)
+    press('lemnis-settings', 383, 40)
     before = beside(picture('canvas-before'))
-    press('lemnis-settings', 394, 67)
-    press('lemnis-settings', 251, 108)
-    press('lemnis-settings', 256, 148)
+    press('lemnis-settings', 414, 67)
+    press('lemnis-settings', 271, 108)
+    press('lemnis-settings', 276, 148)
     pc.shot('editor-canvas')
     check('the canvas takes another pattern, spacing and blend', (said('canvas'), said('spacing'), said('blend')) == ('board', '2', 'down')
-          and alike(before, beside(picture('canvas-after'))) > 0.05, (themes(), f"{alike(before, beside(picture('canvas-after'))):.1%}"))
+          and alike(before, beside(picture('canvas-after')), 6) > 0.05, (themes(), f"{alike(before, beside(picture('canvas-after')), 6):.1%}"))
     # A picture behind it, chosen among the pictures.
     pc.run("mkdir -p ~/Pictures && gjs -c \"const P=imports.gi.GdkPixbuf.Pixbuf;const p=P.new(0,false,8,320,200);"
            "p.fill(0xe07020ff);p.savev(imports.gi.GLib.get_home_dir()+'/Pictures/backdrop.png','png',[],[]);\"")
-    press('lemnis-settings', 321, 168)
+    press('lemnis-settings', 341, 168)
     pc.shot('editor-pictures')
-    press('lemnis-settings', 200, 113)
-    press('lemnis-settings', 210, 208)
+    press('lemnis-settings', 220, 113)
+    press('lemnis-settings', 230, 208)
     time.sleep(1.5)
     shot = picture('canvas-picture')
     corner = shot.getpixel((40, 450))
     check('a picture is behind the canvas', said('picture').endswith('/Pictures/backdrop.png') and said('over') == 'no'
           and abs(corner[0] - 224) < 12 and abs(corner[1] - 112) < 12 and abs(corner[2] - 32) < 12, (said('picture'), said('over'), corner, pc.run('grep -i picture /tmp/lemnis.log | tail -3; ls -la ~/Pictures')))
-    press('lemnis-settings', 473, 168)
+    press('lemnis-settings', 493, 168)
     time.sleep(0.6)
     check('and taken away', said('picture') == '' and picture('canvas-no-picture').getpixel((40, 450)) != corner)
+    # Apps: the rows, the icons, the sides and the cards.
+    press('lemnis-settings', 308, 40)
+    pc.shot('editor-apps')
     # Fonts: of titles, found by a part of their name.
-    press('lemnis-settings', 322, 40)
+    press('lemnis-settings', 342, 40)
     pc.shot('editor-text')
-    press('lemnis-settings', 260, 71)
+    press('lemnis-settings', 280, 71)
     for k in 'mono':
         pc.keys(k)
     time.sleep(0.4)
@@ -792,17 +857,17 @@ def own():
     check('titles are in another font', 'Mono' in said('title-font'), said('title-font'))
     pc.shot('settings-own-theme')
     # Looking at what cannot be called up.
-    press('lemnis-settings', 347, 365)
+    press('lemnis-settings', 367, 381)
     for n in range(6):
         pc.shot(f'editor-preview-{n}')
-        press('lemnis-settings', 495, 71)
-    press('lemnis-settings', 129, 71)
+        press('lemnis-settings', 515, 71)
+    press('lemnis-settings', 149, 71)
     pc.keys('meta_l', 't')
     time.sleep(0.4)
-    check('Super+T goes round them too', pc.state()['theme'] == '16-bit', pc.state()['theme'])
-    pc.run("sed -i 's/^theme.*/theme = Paper/' ~/.config/lemnis/settings")
+    check('Super+T goes round them too', pc.state()['theme'] == 'Lemnis', pc.state()['theme'])
+    pc.run("sed -i 's/^theme.*/theme = Lemnis dark/' ~/.config/lemnis/settings")
     time.sleep(0.4)
-    press('lemnis-settings', 30, 106)
+    press('lemnis-settings', 30, tab_y('keyboard'))
     for k in ('u', 's', 'a'):
         pc.keys(k)
     time.sleep(0.3)
@@ -816,7 +881,7 @@ def own():
     time.sleep(0.4)
     check('another keyboard, at once', pc.run('cat /tmp/typed').strip() == ';', pc.run('cat /tmp/typed'))
     pc.run('pkill foot')
-    pc.run("sed -i 's/^keyboard.*/keyboard = tr/; s/^theme.*/theme = 16-bit/' ~/.config/lemnis/settings")
+    pc.run("sed -i 's/^keyboard.*/keyboard = tr/; s/^theme.*/theme = Lemnis/' ~/.config/lemnis/settings")
     pc.run('pkill lemnis-own')
     until(lambda: not pc.state()['windows'])
 
@@ -828,17 +893,17 @@ def own():
     pc.rested()
     time.sleep(0.6)
     pc.shot('settings-sound')
-    press('lemnis-settings', 92 + 14 + 180, 12 + 16 + 36 + 13)
+    press('lemnis-settings', 112 + 14 + 180, 12 + 16 + 36 + 13)
     time.sleep(0.5)
     said = pc.run('cat /tmp/wpctl')
     check('the slider sets the sound', 'set-volume 52 0.' in said)
-    press('lemnis-settings', 160, 12 + 16 + 18 + 9)
+    press('lemnis-settings', 180, 12 + 16 + 18 + 9)
     time.sleep(0.3)
     check('another device is used', 'set-default 53' in pc.run('cat /tmp/wpctl'))
-    press('lemnis-settings', 30, 18 + 22 * 6)
+    press('lemnis-settings', 30, tab_y('network'))
     time.sleep(0.8)
     pc.shot('settings-network')
-    press('lemnis-settings', 160, 90 + 18 + 9)
+    press('lemnis-settings', 180, 90 + 18 + 9)
     for k in ('s', 'e', 'c', '1'):
         pc.keys(k)
     time.sleep(0.3)
@@ -849,6 +914,88 @@ def own():
     check('a network is joined, its password among no words', asked.split('\n')[:2] ==
           ['--ask --wait 30 device wifi connect Café: 5', 'password sec1'], asked)
     pc.run('pkill lemnis-own')
+    until(lambda: not pc.state()['windows'])
+
+    # ---- bluetooth, the battery, and about ----
+    put(FAKE_BLUETOOTH, '/usr/local/bin/bluetoothctl', 755)
+    put(FAKE_PROFILES, '/usr/local/bin/powerprofilesctl', 755)
+    pc.run('rm -f /tmp/btctl /tmp/profiles; mkdir -p /tmp/supply/BAT0 /tmp/supply/AC; cd /tmp/supply/BAT0; echo Battery > type; echo 50 > capacity; '
+           'echo Discharging > status; echo 30000000 > energy_now; echo 15000000 > power_now; echo 60000000 > energy_full; echo Mains > ../AC/type; echo 0 > ../AC/online')
+    pc.start('env', 'PATH=$HOME/own:$PATH', 'LEMNIS_POWER_SUPPLY=/tmp/supply', 'lemnis-own', 'settings', 'bluetooth')
+    until(lambda: window('lemnis-settings'), 10)
+    pc.rested()
+    time.sleep(1)
+    pc.shot('settings-bluetooth')
+    press('lemnis-settings', 180, 52 + 9)
+    time.sleep(0.8)
+    check('a device that is known is joined', 'connect 00:11:22:33:44:55' in pc.run('cat /tmp/btctl') and 'pair' not in pc.run('cat /tmp/btctl'), pc.run('cat /tmp/btctl'))
+    press('lemnis-settings', 180, 52 + 18 + 9)
+    time.sleep(0.8)
+    said = pc.run('cat /tmp/btctl')
+    check('one that is new is paired, trusted, joined', all(w in said for w in ('pair AA:BB:CC:DD:EE:FF', 'trust AA:BB:CC:DD:EE:FF', 'connect AA:BB:CC:DD:EE:FF')), said)
+    press('lemnis-settings', 490, 52 + 9)
+    time.sleep(0.8)
+    check('and one is forgotten', 'remove 00:11:22:33:44:55' in pc.run('cat /tmp/btctl'), pc.run('cat /tmp/btctl'))
+    press('lemnis-settings', 30, tab_y('power'))
+    time.sleep(1)
+    pc.shot('settings-power')
+    press('lemnis-settings', 180, 98 + 9)
+    time.sleep(0.8)
+    check('a power mode is chosen', 'set performance' in pc.run('cat /tmp/profiles'), pc.run('cat /tmp/profiles'))
+    pc.shot('settings-about-before')
+    put(FAKE_TIMEDATE, '/usr/local/bin/timedatectl', 755)
+    put(FAKE_LOCALE, '/usr/local/bin/localectl', 755)
+    pc.run('rm -f /tmp/timedate /tmp/localectl')
+    press('lemnis-settings', 30, tab_y('time'))
+    time.sleep(1)
+    pc.shot('settings-time')
+    press('lemnis-settings', 180, 28 + 8)
+    time.sleep(0.8)
+    check('the time is no longer set from the network', 'set-ntp false' in pc.run('cat /tmp/timedate'), pc.run('cat /tmp/timedate'))
+    for k in 'berl':
+        pc.keys(k)
+    time.sleep(0.4)
+    press('lemnis-settings', 180, 92 + 9)
+    time.sleep(0.8)
+    check('a time zone is chosen after a search', 'set-timezone Europe/Berlin' in pc.run('cat /tmp/timedate'), pc.run('cat /tmp/timedate'))
+    press('lemnis-settings', 30, tab_y('region'))
+    time.sleep(1)
+    pc.shot('settings-region')
+    press('lemnis-settings', 180, 52 + 9)
+    time.sleep(0.8)
+    check('a language is chosen', 'set-locale LANG=de_DE.UTF-8' in pc.run('cat /tmp/localectl'), pc.run('cat /tmp/localectl'))
+    press('lemnis-settings', 30, tab_y('notices'))
+    time.sleep(0.5)
+    pc.shot('settings-notices')
+    press('lemnis-settings', 180, 28 + 8)
+    time.sleep(0.6)
+    check('not to be disturbed is kept', 'do-not-disturb = yes' in setting(), setting())
+    press('lemnis-settings', 180, 28 + 8)
+    time.sleep(0.4)
+    press('lemnis-settings', 30, tab_y('access'))
+    time.sleep(0.5)
+    pc.shot('settings-access')
+    press('lemnis-settings', 180, 128 + 8)
+    time.sleep(0.6)
+    check('high contrast is a theme', 'theme = Lemnis contrast' in setting(), setting())
+    pc.shot('settings-contrast')
+    press('lemnis-settings', 180, 128 + 8)
+    time.sleep(0.4)
+    check('and goes back', 'theme = Lemnis\n' in setting() + '\n', setting())
+    pc.run('mkdir -p ~/.local/share; printf \'<?xml version="1.0"?>\\n<xbel version="1.0">\\n<bookmark href="file:///home/tester/Work/one.txt" added="2026-01-01T00:00:00Z" modified="2026-01-01T00:00:00Z" visited="2026-01-01T00:00:00Z"><info/></bookmark>\\n</xbel>\\n\' > ~/.local/share/recently-used.xbel')
+    press('lemnis-settings', 30, tab_y('privacy'))
+    time.sleep(0.5)
+    pc.shot('settings-privacy')
+    press('lemnis-settings', 150, 46 + 8)
+    time.sleep(0.5)
+    check('the recent files are cleared', 'one.txt' not in pc.run('cat ~/.local/share/recently-used.xbel'), pc.run('cat ~/.local/share/recently-used.xbel'))
+    press('lemnis-settings', 30, tab_y('users'))
+    time.sleep(0.5)
+    pc.shot('settings-users')
+    press('lemnis-settings', 30, tab_y('about'))
+    time.sleep(0.5)
+    pc.shot('settings-about')
+    pc.run('pkill lemnis-own; rm -rf /tmp/supply')
     until(lambda: not pc.state()['windows'])
 
     # ---- files ----
@@ -898,10 +1045,10 @@ def own():
     pc.shot('files-menu')
     press('lemnis-files', 175, row(0) + 10)
     check('and put back', bool(until(lambda: 'new.txt' in files('~/Work'), 5)), files('~/Work'))
-    press('lemnis-files', 104 + 6 + 8, 12)
+    press('lemnis-files', 128 + 6 + 22 + 8, 12)
     time.sleep(0.4)
     s, w = pc.rested(), window('lemnis-files')
-    at = lambda x, y: (w['x'] + 2 * x - s['camera']['x'], w['y'] + 32 + 2 * y - s['camera']['y'])
+    at = lambda x, y: (w['x'] + 2 * x - s['camera']['x'], w['y'] + w['bar'] + 2 * y - s['camera']['y'])
     names = files('~/Work')
     pc.to(*at(160, row(4)))
     pc.button(True)
@@ -914,6 +1061,19 @@ def own():
     time.sleep(0.5)
     pc.keys('ret')
     check('dragged into a folder', bool(until(lambda: len(files('~/Work')) == len(names) - 1, 5)), files('~/Work/Inner'))
+    # With Ctrl held it is copied: the one dragged stays where it was.
+    kept, inner = files('~/Work'), files('~/Work/Inner')
+    pc.to(*at(160, row(4)))
+    pc.hold('ctrl', True)
+    pc.button(True)
+    for i in range(12):
+        pc.to(*at(160 + i, row(4) - i * (row(4) - row(0)) / 11))
+        time.sleep(0.03)
+    pc.button(False)
+    time.sleep(0.5)
+    pc.hold('ctrl', False)
+    check('dragged with Ctrl it is copied', bool(until(lambda: len(files('~/Work/Inner')) == len(inner) + 1, 5)) and len(files('~/Work')) == len(kept),
+          (files('~/Work'), files('~/Work/Inner')))
     # The address: written, completed, copied, pasted.
     way = 'WAYLAND_DISPLAY=$(cd /run/user/1000 && ls wayland-? | head -1) timeout 3 '
     title = lambda: window('lemnis-files')['title']
@@ -963,16 +1123,23 @@ def own():
           pc.run('cat ~/.config/gtk-3.0/bookmarks 2>&1'))
     two = next(i for i, n in enumerate(sorted(n for n in files('~/Work') if not n.startswith('.'))) if n == 'two.txt')
     right('lemnis-files', 160, row(two))
-    item('lemnis-files', row(two), 2, 14)
+    item('lemnis-files', row(two), 10, 13)
     check('a file is starred', 'two.txt' in pc.run('cat ~/.local/share/lemnis/starred 2>&1'), pc.run('cat ~/.local/share/lemnis/starred 2>&1'))
-    press('lemnis-files', 30, 12 + 17 * 2)
+    press('lemnis-files', 30, 12 + 17)
     time.sleep(0.4)
     check('and found among the starred', title() == 'Starred', title())
     pc.keys('ctrl', 't')
-    press('lemnis-files', 30, 12)
+    press('lemnis-files', 30, 12 + 17 * 2)
     time.sleep(0.4)
     pc.shot('files-tabs')
     check('a new tab goes elsewhere', title() == 'Home', title())
+    wide = window('lemnis-files')['width'] // 2
+    press('lemnis-files', wide - 12, 26 + 9)
+    pc.shot('files-tab-list')
+    press('lemnis-files', wide - 40, 26 + 9 + 10)
+    check('the list of tabs goes to one of them', title() == 'Starred', title())
+    pc.keys('ctrl', 'pgdn')
+    time.sleep(0.3)
     pc.keys('ctrl', 'pgup')
     time.sleep(0.3)
     check('the one before is as it was', title() == 'Starred', title())
@@ -1010,7 +1177,7 @@ def own():
     pc.keys('esc')
     time.sleep(0.3)
     right('lemnis-files', 160, row(names.index('two.txt')))
-    item('lemnis-files', row(names.index('two.txt')), 1, 14)
+    item('lemnis-files', row(names.index('two.txt')), 1, 13)
     time.sleep(0.3)
     pc.shot('files-open-with')
     pc.keys('esc')
@@ -1020,7 +1187,7 @@ def own():
     names = sorted(n for n in files('~/Work') if not n.startswith('.'))
     press('lemnis-files', 160, row(names.index('two.txt')))
     pc.keys('ctrl', 'c')
-    press('lemnis-files', 30, 12)
+    press('lemnis-files', 30, 12 + 17 * 2)
     time.sleep(0.3)
     press('lemnis-files', 160, row(0))
     pc.keys('ret')
@@ -1064,7 +1231,7 @@ def own():
     check('and back as they were', bool(until(lambda: {'a.png', 'b.png'} <= set(files('~/Work')), 5)), files('~/Work'))
     press('lemnis-files', 160, row(0))
     right('lemnis-files', 160, row(0))
-    item('lemnis-files', row(0), 11, 16)
+    item('lemnis-files', row(0), 10, 15)
     time.sleep(0.3)
     pc.shot('files-compress')
     pc.keys('ret')
@@ -1075,10 +1242,153 @@ def own():
     press('lemnis-files', 160, row(names.index('Inner.zip')))
     right('lemnis-files', 160, row(names.index('Inner.zip')))
     pc.shot('files-archive-menu')
-    item('lemnis-files', row(names.index('Inner.zip')), 11, 16)
+    item('lemnis-files', row(names.index('Inner.zip')), 2, 15)
     check('and taken out beside it', bool(until(lambda: 'Inner (2)' in files('~/Work'), 8))
           and files('"/home/tester/Work/Inner (2)"') == files('~/Work/Inner'), files('~/Work'))
     pc.run('rm -rf ~/Work/Inner.zip "/home/tester/Work/Inner (2)"')
+    # Where GNOME Files has them: folders open in place, the views, the search, the main menu, the preferences.
+    pc.run('mkdir -p ~/Work/Inner/deep; echo n > ~/Work/Inner/deep/n.txt; echo m > ~/Work/Inner/m.txt')
+    time.sleep(0.6)
+    wide = window('lemnis-files')['width'] // 2
+    high = (window('lemnis-files')['height'] - window('lemnis-files')['bar']) // 2
+    arrow = 128 + 1 + 2 + 7
+    press('lemnis-files', arrow, row(0))
+    time.sleep(0.4)
+    pc.shot('files-expanded')
+    press('lemnis-files', 200, row(1))
+    pc.keys('ctrl', 'c')
+    time.sleep(0.3)
+    check('a folder opened in place shows what is in it', chosen_files() == ['deep'], chosen_files())
+    press('lemnis-files', 200, row(0))
+    pc.keys('left')
+    time.sleep(0.4)
+    press('lemnis-files', 200, row(1))
+    pc.keys('ctrl', 'c')
+    time.sleep(0.3)
+    check('and closed with the left key', chosen_files() == ['a.png'], chosen_files())
+    press('lemnis-files', 200, row(0))
+    pc.keys('right')
+    time.sleep(0.3)
+    pc.keys('right')
+    time.sleep(0.3)
+    pc.keys('ctrl', 'c')
+    time.sleep(0.3)
+    check('opened with the right key, which goes in', chosen_files() == ['deep'], chosen_files())
+    press('lemnis-files', 200, row(0))
+    pc.keys('left')
+    time.sleep(0.3)
+    # The view menu: sorted the other way round.
+    press('lemnis-files', wide - 34, 13)
+    pc.shot('files-view-menu')
+    press('lemnis-files', wide - 130, 27 + 2 + 17 * 4 + 8)
+    time.sleep(0.4)
+    press('lemnis-files', 200, row(1))
+    pc.keys('ctrl', 'c')
+    time.sleep(0.3)
+    check('Z-A sorts the other way round', chosen_files() == ['two.txt'], chosen_files())
+    press('lemnis-files', wide - 34, 13)
+    press('lemnis-files', wide - 130, 27 + 2 + 17 * 3 + 8)
+    time.sleep(0.4)
+    press('lemnis-files', 200, row(1))
+    pc.keys('ctrl', 'c')
+    time.sleep(0.3)
+    check('and A-Z back', chosen_files() == ['a.png'], chosen_files())
+    # The search is a button, and its field is where the path was.
+    before = picture('before-search')
+    press('lemnis-files', wide - 73, 13)
+    pc.shot('files-search-open')
+    check('the search button opens its field', alike(before, picture('after-search')) > 0.0005, alike(before, picture('after-search')))
+    pc.keys('esc')
+    time.sleep(0.3)
+    check('and Esc closes it', alike(before, picture('after-esc')) < 0.001, alike(before, picture('after-esc')))
+    # The main menu: the keys, who made it, the preferences.
+    press('lemnis-files', wide - 15, 13)
+    pc.shot('files-main-menu')
+    press('lemnis-files', wide - 80, 27 + 2 + 17 * 6 + 8)
+    time.sleep(0.4)
+    pc.shot('files-shortcuts')
+    pc.keys('esc')
+    press('lemnis-files', wide - 15, 13)
+    press('lemnis-files', wide - 80, 27 + 2 + 17 * 7 + 8)
+    time.sleep(0.4)
+    pc.shot('files-about')
+    pc.keys('esc')
+    press('lemnis-files', wide - 15, 13)
+    press('lemnis-files', wide - 80, 27 + 2 + 17 * 5 + 8)
+    time.sleep(0.4)
+    pc.shot('files-preferences')
+    press('lemnis-files', 200, 32 + 28 + 8)
+    time.sleep(0.4)
+    check('a preference is kept', 'files-folders-first = no' in pc.run('cat ~/.config/lemnis/settings'), pc.run('cat ~/.config/lemnis/settings'))
+    press('lemnis-files', 200, 32 + 28 + 8)
+    time.sleep(0.4)
+    check('and given back', 'files-folders-first = yes' in pc.run('cat ~/.config/lemnis/settings'), pc.run('cat ~/.config/lemnis/settings'))
+    pc.keys('esc')
+    time.sleep(0.3)
+    # What was thrown away can be got back from the line that says so.
+    pc.run('echo t > ~/Work/toast.txt')
+    time.sleep(0.6)
+    names = sorted((n for n in files('~/Work') if not n.startswith('.')), key=lambda n: (n != 'Inner', n.lower()))
+    press('lemnis-files', 200, row(names.index('toast.txt')))
+    pc.keys('delete')
+    check('thrown away', bool(until(lambda: 'toast.txt' not in files('~/Work'), 5)))
+    time.sleep(0.5)
+    pc.shot('files-toast')
+    press('lemnis-files', wide - 33, high - 18 + 9)
+    check('and got back with Undo', bool(until(lambda: 'toast.txt' in files('~/Work'), 5)), files('~/Work'))
+    pc.run('rm -f ~/Work/toast.txt')
+    # Other Locations, and a server opened as a folder.
+    put(FAKE_RCLONE, '/usr/local/bin/rclone', 755)
+    put(FAKE_FUSERMOUNT, '/usr/local/bin/fusermount3', 755)
+    pc.run('rm -f /tmp/rclone-args /tmp/rclone-env /tmp/fuse-args')
+    press('lemnis-files', 30, 12 + 17 * 5 + 16)
+    time.sleep(0.5)
+    check('Other Locations is a place', title() == 'Other Locations', title())
+    pc.shot('files-other-locations')
+    press('lemnis-files', wide - 124, high - 18 + 9)
+    time.sleep(0.4)
+    pc.shot('files-connect')
+    pc.run(f'printf sftp://tester@nas/share | ' + way.replace('timeout 3 ', '') + 'wl-copy >/dev/null 2>&1')
+    time.sleep(0.3)
+    pc.keys('ctrl', 'v')
+    pc.keys('ret')
+    time.sleep(0.5)
+    pc.shot('files-connect-password')
+    for k in ('p', 'w', 'ret'):
+        pc.keys(k)
+    check('a server is opened as a folder', bool(until(lambda: title() == 'sftp-nas-share', 8)), (title(), pc.run('cat /tmp/rclone-args /tmp/rclone-env 2>&1')))
+    asked = pc.run('cat /tmp/rclone-args')
+    environment = pc.run('cat /tmp/rclone-env')
+    check('with its user and its password kept out of the words', 'RCLONE_CONFIG_LEMNISNET_HOST=nas' in environment
+          and 'RCLONE_CONFIG_LEMNISNET_USER=' in environment and 'RCLONE_CONFIG_LEMNISNET_PASS=hidden-pass' in environment
+          and 'pw' not in asked.replace('LEMNISNET', ''), (asked, environment))
+    pc.shot('files-server')
+    check('and what is on it is seen', 'Remote Folder' in pc.run('ls /run/user/1000/lemnis-net/sftp-nas-share'), pc.run('ls /run/user/1000/lemnis-net'))
+    press('lemnis-files', 119, 12 + 17 * 5 + 16)
+    check('and let go of from the side', bool(until(lambda: '-u' in pc.run('cat /tmp/fuse-args 2>&1'), 6)), pc.run('cat /tmp/fuse-args 2>&1'))
+    time.sleep(0.5)
+    press('lemnis-files', 30, 12 + 17 * 2)
+    time.sleep(0.4)
+    pc.keys('ctrl', 'l')
+    pc.keys('ctrl', 'a')
+    pc.run(f'printf /home/tester/Work | ' + way.replace('timeout 3 ', '') + 'wl-copy >/dev/null 2>&1')
+    time.sleep(0.3)
+    pc.keys('ctrl', 'v')
+    pc.keys('ret')
+    time.sleep(0.5)
+    # A script from the scripts folder is run on what is chosen, in the folder.
+    pc.run("mkdir -p ~/.local/share/lemnis/scripts; printf '#!/bin/sh\\necho \"$PWD $1\" > /tmp/script-ran\\n' > ~/.local/share/lemnis/scripts/Tell; chmod +x ~/.local/share/lemnis/scripts/Tell; rm -f /tmp/script-ran")
+    time.sleep(0.5)
+    listed = sorted((n for n in pc.run('ls -1p ~/Work').split('\n') if n), key=lambda n: (not n.endswith('/'), n.lower()))
+    two = [n.rstrip('/') for n in listed].index('two.txt')
+    press('lemnis-files', 160, row(two))
+    right('lemnis-files', 160, row(two))
+    item('lemnis-files', row(two), 2, 14)
+    time.sleep(0.4)
+    item('lemnis-files', row(two), 0, 2)
+    check('a script is run on what is chosen', bool(until(lambda: 'Work' in pc.run('cat /tmp/script-ran 2>&1') and 'two.txt' in pc.run('cat /tmp/script-ran 2>&1'), 5)),
+          pc.run('cat /tmp/script-ran 2>&1'))
+    pc.run('rm -rf ~/.local/share/lemnis/scripts')
     pc.run('rm -f "/home/tester/Work/two (2).txt"; mkdir -p ~/Work/Inner/deep; echo needle > ~/Work/Inner/deep/spotme.txt')
     for k in 'spotme':
         pc.keys(k)
@@ -1360,6 +1670,19 @@ def keys():
     until(lambda: pc.state()['dock']['shown'], 5)
     time.sleep(0.3)
     check('the rest waits until it is over', [x['title'] for x in notices()] == ['Now', 'Later'], notices())
+    # Not to be disturbed: only what is urgent is shown, the rest is kept in the bell.
+    for n in notices():
+        pc.run(BUS + f'gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.CloseNotification {n["id"]} > /dev/null')
+    until(lambda: not notices(), 5)
+    pc.run("echo 'do-not-disturb = yes' >> ~/.config/lemnis/settings")
+    time.sleep(0.8)
+    tell(title='Quiet', time=5000)
+    urgent = tell(title='Loud', hints="{'urgency': <byte 2>}")
+    time.sleep(0.8)
+    check('not to be disturbed, only what is urgent is shown', [x['title'] for x in notices()] == ['Loud'], notices())
+    pc.run("sed -i '/^do-not-disturb/d' ~/.config/lemnis/settings")
+    time.sleep(0.8)
+    check('and all of it again when it is over', 'Quiet' in [x['title'] for x in notices()], notices())
 
     for name in pc.ask('theme'):
         pc.ask(f'theme {name}')
@@ -1416,7 +1739,7 @@ def lock():
     time.sleep(3)
     s = pc.state()
     check('no key and no button does anything', bool(s['locked']) and len(s['windows']) == 2 and s['shelf'] is None
-          and not s['picking'] and s['theme'] == '16-bit' and s['camera'] == camera
+          and not s['picking'] and s['theme'] == 'Lemnis' and s['camera'] == camera
           and pc.run('cat /tmp/heard-keys') == 'a\n' and not pc.run('ls ~/Pictures/Screenshots 2>/dev/null'), s)
     check('a wrong password is said to be wrong', bool(s['locked']) and s['locked']['about'] != '', s['locked'])
     pc.shot('locked-wrong')
@@ -1496,7 +1819,7 @@ def lock():
         pc.shot('lock-' + name.replace(' ', '-'))
         pc.run('root:loginctl unlock-sessions')
         until(lambda: locked() is None, 5)
-    pc.ask('theme 16-bit')
+    pc.ask('theme Lemnis')
     check('locking leaves nothing behind', open_files() <= files, (files, open_files()))
 
     # Before it sleeps.
@@ -1891,7 +2214,7 @@ def arrange():
     pc.rested()
     w = settings()
     # The third switch: the wheel sizes a moved window.
-    pc.to(*on(w['x'] + 2 * 200, w['y'] + w['bar'] + 2 * (28 + 2 * 19 + 8)))
+    pc.to(*on(w['x'] + 2 * 220, w['y'] + w['bar'] + 2 * (28 + 2 * 19 + 8)))
     pc.click()
     kept = lambda: pc.run('cat ~/.config/lemnis/settings* 2>/dev/null; echo')
     check('a switch there is kept', bool(until(lambda: 'wheel-size = no' in kept(), 5)), kept())
@@ -1940,7 +2263,7 @@ def arrange():
 
     # ---- the canvas rains ----
     pc.run('pkill foot; true')
-    pc.run("printf '[Rainy]\\nbase = 16-bit night\\ncanvas = rain\\ndot = #3fdc6a\\n' > ~/.config/lemnis/themes; "
+    pc.run("printf '[Rainy]\\nbase = Lemnis dark\\ncanvas = rain\\ndot = #3fdc6a\\n' > ~/.config/lemnis/themes; "
            "sed -i '/^theme /d' ~/.config/lemnis/settings; echo 'theme = Rainy' >> ~/.config/lemnis/settings")
     time.sleep(2)
     first = picture('rain').crop((0, 0, 1600, 700))

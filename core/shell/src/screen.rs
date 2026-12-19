@@ -91,6 +91,40 @@ fn name_of(info: &connector::Info) -> String {
     format!("{}-{}", info.interface().as_str(), info.interface_id())
 }
 
+/// "1920x1080@60", or without the rate: that size, as smooth as it can be.
+fn wanted_mode(info: &connector::Info, wanted: &str) -> Option<DrmMode> {
+    let (size, rate) = match wanted.split_once('@') {
+        Some((size, rate)) => (size, rate.trim().parse::<u32>().ok()),
+        None => (wanted, None),
+    };
+    let (w, h) = size.split_once('x')?;
+    let (w, h): (u16, u16) = (w.trim().parse().ok()?, h.trim().parse().ok()?);
+    let same = info.modes().iter().filter(|m| m.size() == (w, h) && !m.flags().contains(ModeFlags::INTERLACE));
+    let mut same: Vec<&DrmMode> = same.collect();
+    same.sort_by_key(|m| m.vrefresh());
+    match rate {
+        Some(rate) => same.iter().find(|m| m.vrefresh() == rate).or(same.last()).map(|m| **m),
+        None => same.last().map(|m| **m),
+    }
+}
+
+/// What the monitors can show, for Settings to read: one line to a mode,
+/// the one in use marked.
+fn publish_modes(info: &connector::Info, current: &DrmMode) {
+    let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") else { return };
+    let mut modes: Vec<(u16, u16, u32)> = info.modes().iter()
+        .filter(|m| !m.flags().contains(ModeFlags::INTERLACE))
+        .map(|m| (m.size().0, m.size().1, m.vrefresh()))
+        .collect();
+    modes.sort_by(|a, b| b.cmp(a));
+    modes.dedup();
+    let now = (current.size().0, current.size().1, current.vrefresh());
+    let text: String = modes.iter()
+        .map(|m| format!("{}{} {}x{}@{}\n", if *m == now { "* " } else { "" }, name_of(info), m.0, m.1, m.2))
+        .collect();
+    let _ = std::fs::write(std::path::Path::new(&runtime).join("lemnis-monitors"), text);
+}
+
 fn find_monitor(drm: &DrmDevice) -> Result<Option<Monitor>, Error> {
     let chosen = || lemnis_settings::Settings::read().chosen("monitor").filter(|m| !m.is_empty());
     let wanted = std::env::var("LEMNIS_OUTPUT").ok().or_else(chosen);
@@ -108,6 +142,8 @@ fn find_monitor(drm: &DrmDevice) -> Result<Option<Monitor>, Error> {
         let same = info.modes().iter().filter(|m| m.size() == mode.size());
         let smooth = same.filter(|m| !m.flags().contains(ModeFlags::INTERLACE));
         let mode = *smooth.max_by_key(|m| m.vrefresh()).unwrap_or(mode);
+        let asked = lemnis_settings::Settings::read().chosen("mode").filter(|m| !m.is_empty());
+        let mode = asked.and_then(|m| wanted_mode(&info, &m)).unwrap_or(mode);
         let crtc = info.encoders().iter().find_map(|encoder| {
             let encoder = drm.get_encoder(*encoder).ok()?;
             resources.filter_crtcs(encoder.possible_crtcs()).first().copied()
@@ -326,6 +362,7 @@ impl Screen {
             Some(self.gbm.clone()),
         )?;
         tracing::info!("drawing on {} as {:?}", name_of(&monitor.info), compositor.format());
+        publish_modes(&monitor.info, &monitor.mode);
         self.compositor = Some(compositor);
         self.connector = Some(monitor.info.handle());
         self.waiting = false;
@@ -475,17 +512,34 @@ impl Lemnis {
         if still {
             return;
         }
+        self.relight();
+    }
+
+    /// Begin again on the monitor, as the settings say now: another size, or
+    /// another monitor. What is in the middle of the view stays there.
+    pub fn relight(&mut self) {
+        let middle = self.view().centre();
+        let Backend::Screen(screen) = &mut self.backend else { return };
         screen.compositor = None;
         screen.connector = None;
         match find_monitor(&screen.drm) {
             Ok(Some(monitor)) => {
                 if let Err(e) = screen.light(monitor) {
                     tracing::error!("the monitor stays dark: {e}");
+                    // Not to be left with nothing: what was asked is let go.
+                    let _ = lemnis_settings::keep("mode", "");
+                    if let Ok(Some(monitor)) = find_monitor(&screen.drm) {
+                        if let Err(e) = screen.light(monitor) {
+                            tracing::error!("and it stays dark: {e}");
+                        }
+                    }
                 }
             }
             Ok(None) => tracing::info!("no monitor; waiting for one"),
             Err(e) => tracing::error!("the monitors cannot be listed: {e}"),
         }
+        self.camera = lemnis_canvas::Camera::at(middle, self.camera.zoom, self.area());
+        self.refit();
         self.keep_pointer_in();
         self.dirty = true;
     }

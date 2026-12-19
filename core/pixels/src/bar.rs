@@ -1,7 +1,7 @@
 //! The title bar of a window, and where on it is what. Counted in Lemnis
 //! pixels from the top left of the frame, its line of one pixel included.
 
-use crate::{font, mix, symbol, theme::{Mark, Num, Style, Tone}, Colour, Image, Theme};
+use crate::{font, symbol, theme::{Num, Tone}, Colour, Image, Theme};
 
 /// With the line at its top.
 pub fn height(theme: &Theme) -> i32 {
@@ -68,12 +68,9 @@ pub struct Title {
 /// How much a title may take of a bar.
 pub fn room(theme: &Theme, width: i32) -> i32 {
     let larger = 2 * (button(theme) - 11);
-    let stripes = (theme.n(Num::TabStripes) - 3) * 5;
-    match (theme.centred, theme.style) {
-        (true, _) => width - 64 - 2 * larger,
-        // The tab goes on after the title, and lines after it.
-        (_, Style::Cartridge) => width - 62 - larger - stripes,
-        _ => width - 42 - larger,
+    match theme.centred {
+        true => width - 64 - 2 * larger,
+        false => width - 42 - larger,
     }
     .max(0)
 }
@@ -81,11 +78,8 @@ pub fn room(theme: &Theme, width: i32) -> i32 {
 pub fn draw(theme: &Theme, look: &Look) -> (Image, Title) {
     let (w, used) = (look.width, look.in_use);
     let (high, line, size) = (height(theme), edge(theme), button(theme));
-    let mut image = Image::dense(w, high, if theme.smooth() { crate::density() } else { 1.0 });
-    image.smooth = theme.smooth();
-    image.slope = theme.n(Num::TabSlant) as f64 / 100.0;
-    let cartridge = theme.style == Style::Cartridge;
-    let filled = theme.mark == Mark::Filled && used;
+    let mut image = Image::dense(w, high, crate::density());
+    image.smooth = true;
     let name = match look.ordinary {
         None => font::fit(look.title, room(theme, w)),
         Some(_) => String::new(),
@@ -93,8 +87,7 @@ pub fn draw(theme: &Theme, look: &Look) -> (Image, Title) {
     let wide = look.ordinary.unwrap_or_else(|| font::width(&name));
     // Room for the buttons at the end they are at.
     let buttons = 2 * size + 9;
-    let beside = if cartridge { 11 } else { 7 };
-    let (from, to) = if left(theme) { (beside + buttons - 5, w - 7) } else { (beside, w - buttons) };
+    let (from, _) = if left(theme) { (7 + buttons - 5, w - 7) } else { (7, w - buttons) };
     let x = if theme.centred { (w - wide) / 2 } else { from };
     let y = (high - line - font::HEIGHT) / 2 + line;
 
@@ -104,41 +97,8 @@ pub fn draw(theme: &Theme, look: &Look) -> (Image, Title) {
         false => (theme.tone(Tone::BarFaceIdle), theme.tone(Tone::BarTextIdle)),
     };
     image.fill(0, 0, w, high, theme.edge(used));
-    match theme.style {
-        Style::Cartridge => {
-            image.fill(line, line, w - 2 * line, high - line, face);
-            // Nothing of a tab where there is no room for a name.
-            if wide > 0 {
-                let tab = theme.tone(if used { Tone::Tab } else { Tone::TabIdle });
-                image.lean(x - 8, line, wide + 10, high - line, tab);
-                let many = theme.n(Num::TabStripes);
-                for i in 0..many {
-                    image.lean(x + wide + 6 + i * 5, line, (many - i).min(3), high - line, tab);
-                }
-            }
-        }
-        Style::Classic => {
-            image.fill(line, line, w - 2 * line, high - line, theme.surface);
-            image.fill(line, line, w - 2 * line, 1, mix(theme.surface, 0xffffff, 0.8));
-            image.fill(line, line, 1, high - line, mix(theme.surface, 0xffffff, 0.8));
-            image.fill(line + 2, line + 2, w - 2 * line - 4, high - line - 3, face);
-        }
-        Style::Line | Style::Console => {
-            image.fill(line, line, w - 2 * line, high - line, face);
-            image.fill(line, high - 1, w - 2 * line, 1, theme.edge(used));
-        }
-    }
-    if used && theme.mark == Mark::Lines {
-        let tone = match theme.style {
-            Style::Line => mix(face, theme.accent, 0.55),
-            _ => mix(face, theme.on, 0.35),
-        };
-        for (a, b) in [(from - 2, x - 6), (x + wide + 6, to + 2)] {
-            for row in (y - 1..y + 8).step_by(2).filter(|_| b - a >= 4) {
-                image.fill(a, row, b - a, 1, tone);
-            }
-        }
-    }
+    image.fill(line, line, w - 2 * line, high - line, face);
+    image.fill(line, high - 1, w - 2 * line, 1, theme.edge(used));
     font::write(&mut image, &name, x, y, ink);
 
     // ---- the buttons ----
@@ -152,44 +112,23 @@ pub fn draw(theme: &Theme, look: &Look) -> (Image, Title) {
             Button::Fill if look.filled => symbol::RESTORE,
             Button::Fill => symbol::FILL,
         };
-        let ink = match theme.style {
-            Style::Classic => {
-                let (light, dark) = (mix(theme.surface, 0xffffff, 0.8), mix(theme.line, theme.surface, 0.2));
-                let (a, b) = if over { (dark, light) } else { (light, dark) };
-                image.fill(at, top, size, size, b);
-                image.fill(at, top, size - 1, size - 1, a);
-                image.fill(at + 1, top + 1, size - 2, size - 2, theme.surface);
-                theme.text
-            }
-            _ if over => {
-                let face = match which {
-                    Button::Close => theme.tone(Tone::Close),
-                    Button::Fill if !theme.is_set(Tone::ButtonHover) && theme.style == Style::Line && !filled => theme.line,
-                    Button::Fill => theme.tone(Tone::ButtonHover),
-                };
-                image.fill(at, top, size, size, face);
-                0xffffff
-            }
-            _ => ink,
+        let ink = if over {
+            let (face, ink) = match which {
+                Button::Close => (theme.tone(Tone::Close), 0xffffff),
+                Button::Fill => (theme.tone(Tone::ButtonHover), ink),
+            };
+            let size = size as f64;
+            image.round_box(at as f64, top as f64, size, size, size / 2.0, face);
+            ink
+        } else {
+            ink
         };
         symbol::draw(&mut image, sign, at + (size - 7) / 2, top + (size - 7) / 2, ink);
     }
 
-    // ---- the corners, a step or two in, or round ----
-    if theme.smooth() {
-        let colour = theme.edge(used);
-        image.round_off((0, 0, w, high + 16), theme.radius(high), Some(colour), None, true, false);
-    } else if theme.corner > 0 {
-        let steps: &[(i32, i32)] = if theme.corner == 1 { &[(0, 0)] } else { &[(0, 0), (1, 0), (0, 1)] };
-        for (x, y) in steps {
-            image.clear(*x, *y, 1, 1);
-            image.clear(w - 1 - x, *y, 1, 1);
-        }
-        if theme.corner > 1 {
-            image.fill(1, 1, 1, 1, theme.edge(used));
-            image.fill(w - 2, 1, 1, 1, theme.edge(used));
-        }
-    }
+    // ---- the corners ----
+    let colour = theme.edge(used);
+    image.round_off((0, 0, w, high + 16), theme.radius(high), Some(colour), None, true, false);
     (image, Title { x, ink })
 }
 

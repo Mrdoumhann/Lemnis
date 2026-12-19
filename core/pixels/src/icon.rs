@@ -92,7 +92,26 @@ impl Image {
 /// for a screen at twice the usual size.
 pub const DENSE: f64 = 4.0;
 
+impl Kind {
+    /// What the icon theme calls it.
+    fn named(self) -> &'static str {
+        match self {
+            Kind::Terminal => "utilities-terminal",
+            Kind::Files => "system-file-manager",
+            Kind::Browser => "web-browser",
+            Kind::Editor => "accessories-text-editor",
+            Kind::Images => "multimedia-photo-manager",
+            Kind::Video => "multimedia-video-player",
+            Kind::Settings => "preferences-system",
+            Kind::Any => "application-x-executable",
+        }
+    }
+}
+
 pub fn draw(kind: Kind) -> Image {
+    if let Some((pixels, _)) = crate::finder::themed(kind.named()) {
+        return pixels;
+    }
     let mut p = Image::new(SIZE, SIZE);
     paint(&mut p, kind);
     p
@@ -105,6 +124,9 @@ pub fn both(kind: Kind) -> [Image; 2] {
 
 /// The same, smooth and with many more pixels.
 pub fn draw_smooth(kind: Kind) -> Image {
+    if let Some((_, smooth)) = crate::finder::themed(kind.named()) {
+        return smooth;
+    }
     let mut p = Image::dense(SIZE, SIZE, DENSE);
     p.smooth = true;
     paint(&mut p, kind);

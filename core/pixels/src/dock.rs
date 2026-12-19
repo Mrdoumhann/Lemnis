@@ -1,7 +1,7 @@
 //! The dock: the way to all apps, those kept in it and those open, and the
 //! time. A band along the edge of the screen, or a panel above it.
 
-use crate::{icon, mix, symbol::{self, Symbol}, theme::{Num, Style, Tone}, Colour, Image, Sheet, Theme};
+use crate::{icon, symbol::{self, Symbol}, theme::{Num, Tone}, Image, Sheet, Theme};
 
 const CLOCK: i32 = 46;
 const SIGN: i32 = 22;
@@ -39,25 +39,18 @@ pub struct Place {
 
 /// How much of the bottom of the screen is the dock's.
 pub fn taken(theme: &Theme) -> i32 {
-    let row = theme.n(Num::DockRow);
-    if theme.band() { theme.n(Num::DockName) + row } else { row + theme.n(Num::DockMargin) }
+    theme.n(Num::DockRow) + theme.n(Num::DockMargin)
 }
 
 impl Place {
     pub fn new(theme: &Theme, screen: (i32, i32), apps: usize, signs: usize) -> Self {
         let beside = signs as i32 * SIGN + CLOCK;
-        let (tile, high, name) = (theme.n(Num::DockTile), theme.n(Num::DockRow), theme.n(Num::DockName));
+        let (tile, high) = (theme.n(Num::DockTile), theme.n(Num::DockRow));
         let room = (screen.0 - beside - 16) / tile - 1;
         let apps = apps.min(room.max(0) as usize);
         let row = (apps as i32 + 1) * tile + 8 + beside;
         let y = screen.1 - taken(theme);
-        match theme.band() {
-            true => {
-                let side = (screen.0 - row) / 2;
-                Self { x: 0, y, width: screen.0, height: name + high, apps, signs, row: side, top: name, tile, high }
-            }
-            false => Self { x: (screen.0 - row) / 2, y, width: row, height: high, apps, signs, row: 0, top: 0, tile, high },
-        }
+        Self { x: (screen.0 - row) / 2, y, width: row, height: high, apps, signs, row: 0, top: 0, tile, high }
     }
 
     fn tile(&self, index: usize) -> i32 {
@@ -128,36 +121,18 @@ pub struct Look<'a> {
 
 pub fn draw(theme: &Theme, place: &Place, look: &Look) -> Sheet {
     let mut sheet = Sheet::new(theme, place.width, place.height);
-    let (w, band) = (place.width, theme.band());
-    let (tile, high, name) = (place.tile, place.high, place.top);
-    let light = mix(theme.surface, 0xffffff, 0.8);
-    let back = theme.tone(Tone::DockBack);
+    let (tile, high) = (place.tile, place.high);
     let (ink, dim, accent, line) =
         (theme.tone(Tone::DockText), theme.tone(Tone::DockDim), theme.tone(Tone::DockAccent), theme.tone(Tone::DockLine));
+    let hover = theme.tone(Tone::DockHover);
     let image = &mut sheet.image;
-    if band {
-        image.fill(0, name, w, high, back);
-        for x in ((w / 2) % 20..w).step_by(20) {
-            image.fill(x, name, 1, high, theme.tone(Tone::DockStripe));
-        }
-        strip(image, (0, 0, w, name), 120.min(w / 4), theme.tone(Tone::Band), back);
-    } else {
-        panel(image, theme);
-    }
+    panel(image, theme);
 
-    let y = place.top + (high - 34) / 2;
     for index in 0..=place.apps {
         let x = place.tile(index);
         let spot = if index == 0 { Spot::All } else { Spot::App(index - 1) };
         if look.hover == Some(spot) {
-            let classic = !band && theme.style == Style::Classic && !theme.is_set(Tone::DockHover);
-            match band {
-                true => image.handles(x + 1, place.top + 4, tile - 2, high - 8, theme.tone(Tone::Chosen)),
-                false => {
-                    let face = if classic { light } else { theme.tone(Tone::DockHover) };
-                    image.fill(x + 1, place.top + 3, tile - 2, high - 6, face);
-                }
-            }
+            image.round_box((x + 1) as f64, (place.top + 3) as f64, (tile - 2) as f64, (high - 6) as f64, 7.0, hover);
         }
         if index == 0 {
             symbol::draw_large(image, symbol::SEARCH, x + (tile - 20) / 2, place.top + (high - 20) / 2, 2, accent);
@@ -165,7 +140,7 @@ pub fn draw(theme: &Theme, place: &Place, look: &Look) -> Sheet {
             image.put(app.icon, x + (tile - icon::SIZE) / 2, place.top + (high - icon::SIZE) / 2);
             if app.open {
                 let wide = if app.in_use { 12 } else { 4 };
-                image.fill(x + (tile - wide) / 2, place.top + high - 4, wide, 2, accent);
+                image.round_box((x + (tile - wide) / 2) as f64, (place.top + high - 4) as f64, wide as f64, 2.0, 1.0, accent);
             }
         }
     }
@@ -175,7 +150,7 @@ pub fn draw(theme: &Theme, place: &Place, look: &Look) -> Sheet {
     for (index, sign) in look.signs.iter().enumerate().take(place.signs) {
         let x = place.sign(index);
         if look.hover == Some(Spot::Sign(index)) {
-            image.fill(x + 1, y + 6, SIGN - 2, 22, theme.tone(Tone::DockHover));
+            image.round_box((x + 1) as f64, (middle - 11) as f64, (SIGN - 2) as f64, 22.0, 6.0, hover);
         }
         let wide = sign.symbol.first().map_or(0, |r| r.len()) as i32;
         let tall = sign.symbol.len() as i32;
@@ -183,8 +158,8 @@ pub fn draw(theme: &Theme, place: &Place, look: &Look) -> Sheet {
         if let Some((one, other)) = sign.bars {
             for (at, full) in [(x + SIGN / 2 - 6, one), (x + SIGN / 2 + 1, other)] {
                 let high = (16 * full.min(100) as i32 + 50) / 100;
-                image.fill(at, middle - 8, 5, 16, line);
-                image.fill(at, middle + 8 - high, 5, high, if full >= 90 { accent } else { ink });
+                image.round_box(at as f64, (middle - 8) as f64, 5.0, 16.0, 2.0, line);
+                image.round_box(at as f64, (middle + 8 - high) as f64, 5.0, high as f64, 2.0, if full >= 90 { accent } else { ink });
             }
             continue;
         }
@@ -195,82 +170,25 @@ pub fn draw(theme: &Theme, place: &Place, look: &Look) -> Sheet {
         if sign.count > 0 {
             // A number would need more room than it is worth: one dot each.
             for i in 0..sign.count.min(4) as i32 {
-                image.fill(x + SIGN / 2 - sign.count.min(4) as i32 * 2 + i * 4, middle + 8, 3, 2, accent);
+                image.round_box((x + SIGN / 2 - sign.count.min(4) as i32 * 2 + i * 4) as f64, (middle + 8) as f64, 3.0, 3.0, 1.5, accent);
             }
         }
     }
     let x = place.tile(place.apps + 1) + 1 + place.signs as i32 * SIGN;
     sheet.write(look.time, x + 4, middle - 9, CLOCK - 6, true, ink);
     sheet.write(look.date, x + 4, middle + 4, CLOCK - 6, true, dim);
-    if band {
-        sheet.write(look.name, w / 4, (name - 7) / 2, w / 2, true, theme.tone(Tone::FootText));
-    }
     sheet
-}
-
-/// A band of one colour that goes out into another at both ends: in dots, or
-/// smoothly.
-pub fn strip(image: &mut Image, (x, y, width, height): (i32, i32, i32, i32), fade: i32, colour: Colour, into: Colour) {
-    image.fill(x, y, width, height, colour);
-    if image.smooth {
-        image.gradient((x, y, fade, height), into, 1.0, 0.0, true);
-        image.gradient((x + width - fade, y, fade, height), into, 0.0, 1.0, true);
-        return;
-    }
-    for dx in 0..fade {
-        for dy in 0..height {
-            if !Image::dotted(dx, dy, dx as f32 / fade as f32) {
-                image.fill(x + dx, y + dy, 1, 1, into);
-                image.fill(x + width - 1 - dx, y + dy, 1, 1, into);
-            }
-        }
-    }
 }
 
 /// What floats is made on.
 fn panel(image: &mut Image, theme: &Theme) {
     let (w, h) = (image.width, image.height);
-    let back = theme.tone(Tone::DockBack);
-    let edge = match theme.style {
-        Style::Console if !theme.is_set(Tone::DockLine) => theme.ink,
-        _ => theme.tone(Tone::DockLine),
-    };
+    let (back, edge) = (theme.tone(Tone::DockBack), theme.tone(Tone::DockLine));
     image.fill(0, 0, w, h, edge);
     image.fill(1, 1, w - 2, h - 2, back);
-    match theme.style {
-        Style::Console => {
-            image.fill(1, 1, w - 2, h - 2, theme.tone(Tone::DockLine));
-            image.fill(2, 2, w - 4, h - 4, back);
-        }
-        Style::Classic => {
-            image.fill(1, 1, w - 2, 1, mix(back, 0xffffff, 0.8));
-            image.fill(1, 1, 1, h - 2, mix(back, 0xffffff, 0.8));
-            image.fill(1, h - 2, w - 2, 1, mix(theme.line, back, 0.4));
-            image.fill(w - 2, 1, 1, h - 2, mix(theme.line, back, 0.4));
-        }
-        _ => {}
-    }
-    if theme.smooth() {
-        let r = theme.radius(h.min(w));
-        if r > 0.0 {
-            image.round_off((0, 0, w, h), r, Some(edge), None, true, true);
-        }
-        return;
-    }
-    let steps: &[(i32, i32)] = match theme.corner {
-        0 => &[],
-        1 => &[(0, 0)],
-        _ => &[(0, 0), (1, 0), (0, 1)],
-    };
-    for (x, y) in steps {
-        for (x, y) in [(*x, *y), (w - 1 - x, *y), (*x, h - 1 - y), (w - 1 - x, h - 1 - y)] {
-            image.clear(x, y, 1, 1);
-        }
-    }
-    if theme.corner > 1 {
-        for (x, y) in [(1, 1), (w - 2, 1), (1, h - 2), (w - 2, h - 2)] {
-            image.fill(x, y, 1, 1, edge);
-        }
+    let r = theme.radius(h.min(w));
+    if r > 0.0 {
+        image.round_off((0, 0, w, h), r, Some(edge), None, true, true);
     }
 }
 
@@ -330,11 +248,5 @@ mod tests {
         }
         let widths: Vec<i32> = (0..40).map(|x| (0..wide).filter(|px| image.at(x, 5) == image.pixel(*px, 12) && (*px as f64 / 2.5) as i32 == x).count() as i32).collect();
         assert!(widths.iter().all(|w| (2..=3).contains(w)) && widths.iter().sum::<i32>() == 100, "{widths:?}");
-        for theme in THEMES.iter().filter(|t| !t.smooth()) {
-            let place = Place::new(theme, (800, 450), 0, 0);
-            let look = Look { tiles: &[], signs: &[], hover: None, name: "Name", time: "14:32", date: "16 Dec" };
-            let sheet = crate::at_density(2.5, || draw(theme, &place, &look));
-            assert_eq!(sheet.image.density(), 1.0, "{}", theme.name);
-        }
     }
 }

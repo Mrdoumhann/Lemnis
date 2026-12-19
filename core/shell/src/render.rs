@@ -8,7 +8,7 @@ use std::{collections::HashMap, sync::Mutex};
 use lemnis_canvas::camera::grid_spacing;
 use crate::arrange::Seen;
 use lemnis_pixels::theme::{Num, Tone};
-use lemnis_pixels::{mix, theme::{Edges, Ground, Mark}, Colour, UNIT};
+use lemnis_pixels::{mix, theme::Ground, Colour, UNIT};
 use lemnis_words::Words;
 use smithay::{
     backend::allocator::Fourcc,
@@ -413,7 +413,7 @@ impl View<'_> {
         let corner: Point<i32, Physical> = corner.to_physical(scale).to_i32_round();
         let mut frame = Frame::of(p, at, self.camera, scale.x, zoom);
         // Round below as the bar is above, in themes with round corners.
-        let round = self.theme.edges == Edges::Round && p.bar_height() > 0 && !p.fullscreen;
+        let round = p.bar_height() > 0 && !p.fullscreen;
         if round {
             let outer = self.theme.radius(bar::height(self.theme) / UNIT) * UNIT as f64 * scale.x * zoom;
             frame.round = (outer - frame.edge as f64).max(0.0);
@@ -709,8 +709,11 @@ impl Lemnis {
                 let view = View { camera: (camera.x, camera.y), zoom, scale, theme, crisp: &crisp, cut: &cut, ring: &ring };
                 let used = focused.as_ref() == Some(&p.window);
                 let Some(frame) = view.window(renderer, p, used, &mut elements, |frame, elements| {
-                    let handles = theme.mark == Mark::Handles;
-                    for (id, area) in marks.iter().zip(frame.marks(scale.x, handles)).filter(|_| used) {
+                    let handles = false;
+                    // Round windows have their own line, and a line of squares
+                    // would not follow it.
+                    let marked = used && theme.radius(bar::height(theme) / UNIT) == 0.0;
+                    for (id, area) in marks.iter().zip(frame.marks(scale.x, handles)).filter(|_| marked) {
                         elements.push(plain(id, area, theme.focus()));
                     }
                 }) else { continue };

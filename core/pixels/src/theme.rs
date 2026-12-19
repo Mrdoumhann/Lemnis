@@ -7,30 +7,6 @@ pub use crate::props::{Kind, Num, Part, Prop, Tone, What, AUTO, PARTS, PROPS};
 use crate::{bright, mix, props::{NUMS, NUM_DEFAULTS, TONES}, Colour};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Style {
-    /// A plain bar with a line under it.
-    Line,
-    /// Raised and sunk edges, the light from the top left.
-    Classic,
-    /// The whole bar in a colour, outlines in ink.
-    Console,
-    /// The title on a leaning tab with lines of speed.
-    Cartridge,
-}
-
-/// How the window in use is told from the others, beside its colour.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Mark {
-    /// Lines beside the title.
-    Lines,
-    Filled,
-    /// A line around it with a square on each corner.
-    Handles,
-    /// Only its colours.
-    Nothing,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Ground {
     Plain,
     Dots,
@@ -54,17 +30,6 @@ pub enum Blend {
     Corner,
 }
 
-/// How the edges of things are drawn.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Edges {
-    /// In Lemnis's pixels, corners a step or two in.
-    Pixel,
-    /// Smooth, square corners.
-    Sharp,
-    /// Smooth, round corners.
-    Round,
-}
-
 /// How a picture behind the canvas meets the screen.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Fit {
@@ -84,8 +49,6 @@ pub const ORDINARY: &str = "Sans";
 #[derive(Debug, Clone, PartialEq)]
 pub struct Theme {
     pub name: &'static str,
-    pub style: Style,
-    pub mark: Mark,
     pub pattern: Ground,
     /// Of the canvas pattern: 1, 2 or 4 times as far apart as at first.
     pub spacing: i32,
@@ -107,10 +70,7 @@ pub struct Theme {
     pub font_size: i32,
     /// In the middle, or at the left.
     pub centred: bool,
-    /// Pixels a bar's corners step in by.
-    pub corner: i32,
     pub shadow: bool,
-    pub edges: Edges,
 
     pub ground: Colour,
     /// The canvas's second colour, for `blend`.
@@ -120,7 +80,6 @@ pub struct Theme {
     pub line: Colour,
     pub text: Colour,
     pub dim: Colour,
-    pub ink: Colour,
     pub accent: Colour,
     /// On the accent.
     pub on: Colour,
@@ -136,8 +95,6 @@ impl Theme {
     fn plain() -> Self {
         Self {
             name: "",
-            style: Style::Cartridge,
-            mark: Mark::Handles,
             pattern: Ground::Lines,
             spacing: 1,
             weight: 0,
@@ -145,14 +102,12 @@ impl Theme {
             picture: "",
             fit: Fit::Fill,
             over: true,
-            title_font: PIXEL,
-            menu_font: PIXEL,
-            text_font: PIXEL,
+            title_font: ORDINARY,
+            menu_font: ORDINARY,
+            text_font: ORDINARY,
             font_size: 100,
             centred: false,
-            corner: 0,
             shadow: false,
-            edges: Edges::Pixel,
             ground: 0xfbfafc,
             ground2: 0xcfcad8,
             dot: 0xcfcad8,
@@ -160,7 +115,6 @@ impl Theme {
             line: 0x1b1a24,
             text: 0x16151d,
             dim: 0x686477,
-            ink: 0x101017,
             accent: 0xd8232e,
             on: 0xffffff,
             light: true,
@@ -213,7 +167,7 @@ impl Theme {
 
     /// What is read on is dark.
     pub fn dark(&self) -> bool {
-        !self.light || self.style == Style::Classic
+        !self.light
     }
 
     /// A colour as set, or as it follows from the others.
@@ -222,80 +176,37 @@ impl Theme {
         if set != AUTO {
             return set;
         }
-        use {Style as S, Tone as T};
-        let (band, dark) = (self.band(), self.dark());
-        let quiet = mix(self.line, self.surface, if self.light { 0.3 } else { 0.15 });
-        let filled = self.mark == Mark::Filled;
-        let by = |on_dark: Colour, on_light: Colour| if dark { on_dark } else { on_light };
+        use Tone as T;
+        let ground = mix(self.surface, self.text, 0.05);
         match tone {
             T::On => if bright(self.accent) > 135.0 { 0x17141f } else { 0xffffff },
-            T::BarFace => match self.style {
-                S::Line if filled => self.accent,
-                S::Line => self.surface,
-                S::Classic | S::Console => self.accent,
-                S::Cartridge => 0x101017,
-            },
-            T::BarFaceIdle => match self.style {
-                S::Line => self.surface,
-                S::Classic => mix(self.line, self.surface, 0.4),
-                S::Console => quiet,
-                S::Cartridge => 0x101017,
-            },
-            T::BarText => match self.style {
-                S::Line if filled => self.on,
-                S::Line => self.text,
-                S::Classic | S::Console => self.on,
-                S::Cartridge => 0xffffff,
-            },
-            T::BarTextIdle => match self.style {
-                S::Line => self.dim,
-                S::Classic => 0xf0ede6,
-                S::Console => if self.light { 0xffffff } else { self.text },
-                S::Cartridge => 0xffffff,
-            },
-            T::Tab => self.accent,
-            T::TabIdle => 0x5a5866,
-            T::Frame => match self.style {
-                S::Console => self.ink,
-                S::Classic => self.line,
-                _ => self.accent,
-            },
-            T::FrameIdle => match self.style {
-                S::Console => self.ink,
-                _ => self.line,
-            },
+            T::BarFace => self.surface,
+            T::BarFaceIdle => mix(self.surface, self.ground, 0.4),
+            T::BarText => self.text,
+            T::BarTextIdle => self.dim,
+            T::Frame => self.accent,
+            T::FrameIdle => self.line,
             T::Close => 0xd8475c,
-            T::ButtonHover => match self.style {
-                S::Line if !filled => self.line,
-                S::Cartridge => 0x4a4858,
-                _ => self.ink,
-            },
-            T::Chosen => 0x189fe0,
+            T::ButtonHover => mix(self.surface, self.text, 0.12),
+            T::Chosen => self.accent,
             T::Shadow => mix(self.ground, 0x000000, if self.light { 0.45 } else { 0.75 }),
-            T::Band => 0x7d0b3f,
-            T::DockBack => if band { 0x101017 } else { self.surface },
-            T::DockText => if band { 0xffffff } else { self.text },
-            T::DockDim => if band { 0xa9a6b8 } else { self.dim },
-            T::DockAccent => if band { mix(self.accent, 0xffffff, 0.25) } else { self.accent },
-            T::DockLine => if band { 0x4a4858 } else { self.line },
-            T::DockStripe => 0x1f1f2b,
-            T::DockHover => if band { 0x2c2b3a } else { mix(self.surface, self.line, 0.35) },
-            T::CardHead => 0x101017,
-            T::CardBack | T::ShelfBack => by(0x16161f, 0xfbfafc),
-            T::CardText => by(0xf2f0f7, 0x17141f),
-            T::CardDim => by(0xa9a6b8, 0x5d5870),
-            T::CardBorder => by(0x4a4858, 0x101017),
-            T::FootText => 0xffffff,
+            T::DockBack => self.surface,
+            T::DockText => self.text,
+            T::DockDim => self.dim,
+            T::DockAccent => self.accent,
+            T::DockLine => self.line,
+            T::DockHover => mix(self.surface, self.text, 0.09),
+            T::CardBack | T::ShelfBack => self.surface,
+            T::CardText => self.text,
+            T::CardDim => self.dim,
+            T::CardBorder => self.line,
             T::Urgent => 0xf5a83a,
-            T::Selected => mix(self.tone(T::CardBack), self.tone(T::CardText), 0.1),
-            T::ShelfGrid => by(0x24243a, 0xe2dee9),
-            T::Search => 0x1c7a3c,
-            T::SearchHint => 0xb9e0c5,
-            T::BoxText => 0xf5f2fb,
-            T::Arrow => by(0xc0568c, 0xf3a3cc),
-            T::SideBack => mix(self.surface, self.text, 0.05),
-            T::Button => mix(self.surface, self.text, 0.07),
-            T::ButtonEdge => if self.style == S::Console { self.ink } else { mix(self.surface, self.text, 0.4) },
+            T::Selected => mix(self.tone(T::CardBack), self.accent, 0.16),
+            T::Search => ground,
+            T::SearchHint => self.dim,
+            T::SideBack => ground,
+            T::Button => mix(self.surface, self.text, 0.04),
+            T::ButtonEdge => mix(self.surface, self.text, 0.18),
             T::Folder => 0xffd25e,
             T::Note0 => 0xd8475c,
             T::Note1 => 0xf5822a,
@@ -306,32 +217,14 @@ impl Theme {
         }
     }
 
-    /// Whether edges are smooth, not in Lemnis's pixels.
-    pub fn smooth(&self) -> bool {
-        self.edges != Edges::Pixel
-    }
-
-    /// Of a corner of something so large, in Lemnis pixels; none for square
-    /// ones and those in steps.
+    /// Of a corner of something so large, in Lemnis pixels.
     pub fn radius(&self, size: i32) -> f64 {
-        match self.edges {
-            Edges::Round => (size as f64 / 2.0).min(self.n(Num::Radius) as f64),
-            _ => 0.0,
-        }
+        (size as f64 / 2.0).min(self.n(Num::Radius) as f64)
     }
 
     /// The line around the window in use.
     pub fn focus(&self) -> Colour {
-        if self.mark == Mark::Handles { self.tone(Tone::Chosen) } else { self.accent }
-    }
-
-    /// Whether what floats on the screen is a band along all of its edge.
-    pub fn band(&self) -> bool {
-        match self.n(Num::DockKind) {
-            1 => true,
-            2 => false,
-            _ => self.style == Style::Cartridge,
-        }
+        self.accent
     }
 
     /// The line around a window.
@@ -350,7 +243,7 @@ impl Theme {
             "line" => self.line,
             "text" => self.text,
             "dim" => self.dim,
-            _ => self.ink,
+            _ => self.accent,
         }
     }
 
@@ -366,7 +259,7 @@ impl Theme {
             "line" => self.line = colour,
             "text" => self.text = colour,
             "dim" => self.dim = colour,
-            _ => self.ink = colour,
+            _ => self.accent = colour,
         }
         self.follow();
     }
@@ -384,16 +277,12 @@ impl Theme {
     /// A knob's value: the place in its choices, the number, or the colour.
     pub fn get(&self, prop: &Prop) -> i64 {
         match prop.what {
-            What::Style => self.style as i64,
-            What::Mark => self.mark as i64,
             What::Canvas => self.pattern as i64,
             What::Blend => self.blend as i64,
             What::Fit => self.fit as i64,
             What::Over => self.over as i64,
             What::Centred => self.centred as i64,
             What::Shadow => self.shadow as i64,
-            What::Edges => self.edges as i64,
-            What::Corner => self.corner as i64,
             What::Spacing => self.spacing as i64,
             What::Weight => self.weight as i64,
             What::FontSize => self.font_size as i64,
@@ -406,7 +295,7 @@ impl Theme {
     /// Set a knob; what is out of its bounds is brought within. AUTO as a
     /// tone's colour: to follow from the others again.
     pub fn set(&mut self, prop: &Prop, value: i64) {
-        use {Blend as B, Fit as F, Ground as G, Mark as M, Style as S};
+        use {Blend as B, Fit as F, Ground as G};
         let value = match prop.kind {
             Kind::Choice(all) => value.clamp(0, all.len() as i64 - 1),
             Kind::Number(from, to, ..) => value.clamp(from as i64, to as i64),
@@ -416,16 +305,12 @@ impl Theme {
         let i = value.max(0) as usize;
         let number = value as i32;
         match prop.what {
-            What::Style => self.style = [S::Line, S::Classic, S::Console, S::Cartridge][i.min(3)],
-            What::Mark => self.mark = [M::Lines, M::Filled, M::Handles, M::Nothing][i.min(3)],
             What::Canvas => self.pattern = [G::Plain, G::Dots, G::Crosses, G::Lines, G::Board, G::Slants, G::Rain][i.min(6)],
             What::Blend => self.blend = [B::None, B::Down, B::Across, B::Corner][i.min(3)],
             What::Fit => self.fit = [F::Fill, F::Whole, F::Middle][i.min(2)],
             What::Over => self.over = i == 1,
             What::Centred => self.centred = i == 1,
             What::Shadow => self.shadow = i == 1,
-            What::Edges => self.edges = [Edges::Pixel, Edges::Sharp, Edges::Round][i.min(2)],
-            What::Corner => self.corner = number,
             What::Spacing => self.spacing = number,
             What::Weight => self.weight = number,
             What::FontSize => self.font_size = number,
@@ -483,7 +368,7 @@ impl Theme {
     pub fn from_text(name: &str, text: &str) -> Self {
         let mut theme = Self::plain();
         for (key, value) in text.lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.trim(), v.trim())) {
-            let font = || if value == "pixel" || value.is_empty() { PIXEL } else { keep(value) };
+            let font = || if value == "pixel" || value.is_empty() { ORDINARY } else { keep(value) };
             match key {
                 "base" => theme.base = keep(value),
                 "title-font" => theme.title_font = font(),
@@ -571,33 +456,30 @@ mod tests {
             assert_eq!(Theme::named(&theme.name.to_uppercase()), Some(theme));
             theme = theme.next();
         }
-        assert_eq!(theme.name, "16-bit");
+        assert_eq!(theme.name, "Lemnis");
         assert_eq!(Theme::named("none such"), None);
     }
 
     #[test]
-    fn those_from_before_smooth_edges_stay_in_pixels() {
-        let old = Theme::from_text("Old", "style = cartridge\naccent = #d8232e\n");
-        assert_eq!((old.edges, old.title_font, old.menu_font, old.text_font), (Edges::Pixel, PIXEL, PIXEL, PIXEL));
-        let round = Theme { name: "Round", ..THEMES[0].clone() };
-        assert_eq!(Theme::from_text("Round", &round.to_text()).edges, Edges::Round);
+    fn those_from_before_are_read_in_the_look_there_is_now() {
+        // What a theme of the retro days says that is no more is let be.
+        let old = Theme::from_text("Old", "style = cartridge\nedges = pixel\ncorner = 2\nmark = handles\naccent = #d8232e\ntitle-font = pixel\n");
+        assert_eq!((old.title_font, old.menu_font, old.text_font), (ORDINARY, ORDINARY, ORDINARY));
+        assert_eq!(old.accent, 0xd8232e);
     }
 
     #[test]
     fn own_ones_are_kept_as_they_are() {
-        let mut mine = Theme { name: "Mine", ..THEMES[6].clone() };
+        let mut mine = Theme { name: "Mine", ..THEMES[1].clone() };
         mine.set_colour("accent", 0x123456);
         mine.set_colour("surface", 0x101010);
-        mine.style = Style::Console;
-        mine.corner = 1;
         mine.set_n(Num::BarHeight, 24);
-        mine.set_tone(Tone::Band, 0x334455);
-        mine.base = "Paper";
+        mine.set_tone(Tone::Folder, 0x334455);
+        mine.base = "Lemnis dark";
         mine.pattern = Ground::Slants;
         mine.blend = Blend::Corner;
         mine.fit = Fit::Middle;
         mine.over = false;
-        mine.mark = Mark::Nothing;
         mine.spacing = 4;
         mine.weight = 3;
         mine.title_font = "Noto Serif";
@@ -605,7 +487,7 @@ mod tests {
         mine.font_size = 120;
         mine.picture = "/a picture/with = in it.png";
         mine.set_colour("ground2", 0xabcdef);
-        let text = mine.to_text() + &Theme { name: "Paper", ..THEMES[0].clone() }.to_text();
+        let text = mine.to_text() + &Theme { name: "Lemnis", ..THEMES[0].clone() }.to_text();
         let all = own(&text);
         assert_eq!(all.len(), 1, "one of Lemnis's own names is not taken");
         assert_eq!(*all[0], mine);
@@ -638,10 +520,10 @@ mod tests {
 
     #[test]
     fn a_copy_knows_what_it_began_as() {
-        assert_eq!(Theme::from_text("My 16-bit night", "").origin().name, "16-bit night");
-        assert_eq!(Theme::from_text("My Night 2", "").origin().name, "Night");
-        assert_eq!(Theme::from_text("Mine", "base = Paper").origin().name, "Paper");
-        assert_eq!(THEMES[2].origin().name, "8-bit");
+        assert_eq!(Theme::from_text("My Lemnis dark", "").origin().name, "Lemnis dark");
+        assert_eq!(Theme::from_text("My Lemnis dark 2", "").origin().name, "Lemnis dark");
+        assert_eq!(Theme::from_text("Mine", "base = Lemnis dark").origin().name, "Lemnis dark");
+        assert_eq!(THEMES[1].origin().name, "Lemnis dark");
     }
 
     #[test]

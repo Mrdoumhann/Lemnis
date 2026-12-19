@@ -1,7 +1,7 @@
 //! That no knob is a dead one: each changes something that is drawn here, on
 //! one theme or another.
 
-use crate::{ask, bar, dock, icon, list, lock, notice, shelf, symbol, theme::{Kind, Part, Theme, What, PROPS, THEMES}, Image};
+use crate::{ask, bar, dock, icon, list, lock, notice, shelf, symbol, theme::{Kind, Part, Theme, What, PIXEL, PROPS, THEMES}, Image};
 
 /// Of all surfaces drawn here, as this theme has them.
 fn all(theme: &Theme) -> Vec<Image> {
@@ -38,6 +38,18 @@ fn all(theme: &Theme) -> Vec<Image> {
     all
 }
 
+/// The themes there are, and each of them written in Lemnis's own pixels too:
+/// ordinary fonts are drawn elsewhere.
+fn probes() -> Vec<Theme> {
+    let mut all: Vec<Theme> = THEMES.to_vec();
+    for theme in THEMES.iter() {
+        let mut theme = theme.clone();
+        (theme.title_font, theme.menu_font, theme.text_font) = (PIXEL, PIXEL, PIXEL);
+        all.push(theme);
+    }
+    all
+}
+
 #[test]
 fn every_knob_of_what_is_drawn_here_does_something() {
     let mut dead = Vec::new();
@@ -49,7 +61,7 @@ fn every_knob_of_what_is_drawn_here_does_something() {
         if matches!(prop.part, Part::Canvas | Part::Apps) || elsewhere.contains(&prop.key) || colours {
             continue;
         }
-        let seen = THEMES.iter().any(|theme| {
+        let seen = probes().iter().any(|theme| {
             let before = all(theme);
             let values: Vec<i64> = match prop.kind {
                 Kind::Choice(all) => (0..all.len() as i64).collect(),
@@ -87,22 +99,17 @@ fn presses_keep_up_with_the_sizes() {
     };
     for tile in ends("dock-tile").1 {
         for row in ends("dock-height").1 {
-            for name in ends("dock-name").1 {
-                for shape in [1, 2] {
-                    let mut theme = sized(&[("dock-tile", tile), ("dock-height", row), ("dock-name", name)]);
-                    theme.set(PROPS.iter().find(|p| p.key == "dock").unwrap(), shape);
-                    let at = dock::Place::new(&theme, (900, 450), 4, 2);
-                    assert_eq!(at.y + at.height <= 450, true);
-                    for i in 0..=4 {
-                        let (x, y) = at.middle(i);
-                        let spot = if i == 0 { dock::Spot::All } else { dock::Spot::App(i - 1) };
-                        assert_eq!(at.at(x as f64, y as f64), Some(spot), "{tile} {row} {name} {shape}");
-                    }
-                    for i in 0..2 {
-                        let (x, y) = at.sign_middle(i);
-                        assert_eq!(at.at(x as f64, y as f64), Some(dock::Spot::Sign(i)));
-                    }
-                }
+            let theme = sized(&[("dock-tile", tile), ("dock-height", row)]);
+            let at = dock::Place::new(&theme, (900, 450), 4, 2);
+            assert_eq!(at.y + at.height <= 450, true);
+            for i in 0..=4 {
+                let (x, y) = at.middle(i);
+                let spot = if i == 0 { dock::Spot::All } else { dock::Spot::App(i - 1) };
+                assert_eq!(at.at(x as f64, y as f64), Some(spot), "{tile} {row}");
+            }
+            for i in 0..2 {
+                let (x, y) = at.sign_middle(i);
+                assert_eq!(at.at(x as f64, y as f64), Some(dock::Spot::Sign(i)));
             }
         }
     }

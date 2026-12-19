@@ -291,7 +291,7 @@ mod tests {
     fn places() -> Places {
         Places {
             data: vec![], config: PathBuf::new(), path: vec!["/usr/bin".into(), "/bin".into()],
-            language: "tr_TR.UTF-8".into(), desktop: "Lemnis".into(),
+            language: "tr_TR.UTF-8".into(), desktop: "Lemnis".into(), icons: String::new(),
         }
     }
 

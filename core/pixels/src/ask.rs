@@ -25,19 +25,19 @@ pub fn draw(theme: &Theme, look: &Look) -> Sheet {
         sheet.write(line, 12, 28 + i as i32 * 13, LINE, true, ink);
     }
     let (x, y, fw, fh) = (40, 60, w - 80, 18);
-    sheet.image.fill(x, y, fw, fh, if look.checking { dim } else { theme.tone(Tone::Chosen) });
-    sheet.image.fill(x + 1, y + 1, fw - 2, fh - 2, mix(back, ink, 0.06));
+    sheet.image.round_box(x as f64, y as f64, fw as f64, fh as f64, 7.0, if look.checking { dim } else { theme.tone(Tone::Chosen) });
+    sheet.image.round_box(x as f64 + 1.0, y as f64 + 1.0, fw as f64 - 2.0, fh as f64 - 2.0, 6.0, mix(back, ink, 0.06));
     let dots = look.typed.min(18) as i32;
     for i in 0..dots {
         let colour = if look.checking { dim } else { ink };
-        sheet.image.fill(x + fw / 2 - dots * 9 / 2 + i * 9 + 2, y + 7, 5, 5, colour);
+        sheet.image.round_box((x + fw / 2 - dots * 9 / 2 + i * 9 + 2) as f64, (y + 7) as f64, 5.0, 5.0, 2.5, colour);
     }
     if look.typed == 0 {
         sheet.write(&format!("Password of {}", look.user), x + 4, y + 6, fw - 8, true, dim);
     }
     let about = if look.checking { "One moment…" } else { look.wrong };
     sheet.write(about, 12, 86, w - 24, true, ink);
-    sheet.write("Enter: allow it   Esc: do not", 12, h - 12, w - 24, true, theme.tone(Tone::FootText));
+    sheet.write("Enter: allow it   Esc: do not", 12, h - 12, w - 24, true, dim);
     sheet.image.round_all(theme);
     sheet
 }

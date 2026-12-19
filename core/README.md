@@ -70,9 +70,12 @@ One small program, `lemnis-own`, drawn like the rest of Lemnis and in its theme:
 - **Settings**: the theme and the clock, the size of everything, the mouse, the
   keyboard, the sound, the network, which app opens what, the keys, and how
   windows go along with the mouse on the canvas and at the screen's corners.
-- **Files**: folders and the trash, disks that are plugged in. Typing searches
-  the folder, the right button has the rest. Files are copied, cut and dragged
-  to and from other apps; nothing is ever written over.
+- **Files**: made to be GNOME Files 51 in its names, places, menus and keys
+  (`design/files.md` says where it is the same and where not): folders open in
+  place, tabs, the trash, disks, servers (sftp, smb, ftp, dav) as folders, search,
+  Open With, Compress, Properties, Preferences. Typing searches the folder, the
+  right button has the rest. Files are copied, cut and dragged to and from other
+  apps; nothing is ever written over. Servers need `rclone` and `fuse3`.
 - **Notes**: a list, and each note in a window of its own. They are the files
   the GNOME extension keeps, in `~/.local/share/gnome-canvas/notes`, so both
   see the same notes. Bold and headings are kept but not yet shown.
@@ -117,7 +120,8 @@ is seen as soon as it is written, by the Settings or by hand.
 
 | | |
 |---|---|
-| `theme` | 16-bit, 16-bit night, 8-bit, Super, Handheld, Night, Paper, Nineties |
+| `theme` | Lemnis, Lemnis dark, or one of your own from `~/.config/lemnis/themes` |
+| `icons` | the icon theme by its folder's name: Papirus (the usual), or any in `~/.local/share/icons` or `/usr/share/icons`; single icons of one's own go in `~/.local/share/icons/hicolor` |
 | `dock` | the apps kept in it, by the names of their desktop files, with commas between |
 | `scale` | how large everything is: 1, 1.5, 2 |
 | `clock` | 24 or 12 |
@@ -157,13 +161,13 @@ card has one monitor and no 3D, so real drivers are not tried there.
   extension's `lib/`: `tests/golden.js` asks that code, `tests/golden.rs`
   compares. After changing `lib/geometry.js` or `lib/cluster.js`:
   `gjs -m core/canvas/tests/golden.js > core/canvas/tests/golden.json`.
-- `pixels/`: what the desktop is drawn with: a pixel font with Turkish and
-  Western European letters, symbols, title bars and themes, as tables and rules,
-  no picture files. One Lemnis pixel is 2×2 units of the canvas. Titles the font
-  cannot write are in an ordinary one (`words/`). `design/` is the
-  draft it comes from: open `design/index.html`.
+- `pixels/`: what the desktop is drawn with: title bars, the dock, menus and
+  themes, as tables and rules, and the finder of icons in the icon theme chosen
+  (Papirus to begin with). Text is in ordinary fonts (`words/`); a small pixel
+  font is left for what cannot wait for them. `design/` is the draft it comes
+  from: open `design/index.html`.
 - `apps/`: the apps there are, from their desktop files: names, search, how they
-  are started, and their own icons made into ones of 32 pixels in few colours.
+  are started, and their icons.
 - `settings/`: the one file of settings, for all that read or change it.
 - `own/`: its own apps, ordinary Wayland programs.
 - `shell/`: the compositor, on [Smithay](https://github.com/Smithay/smithay)

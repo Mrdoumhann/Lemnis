@@ -8,7 +8,7 @@ RUN dnf -y install --setopt=install_weak_deps=False \
         systemd-devel libxkbcommon-devel wayland-devel \
         mesa-dri-drivers mesa-libEGL mesa-libGLES libseat libinput \
         foot wl-clipboard bsdtar xdg-desktop-portal xdg-utils gnome-text-editor gjs gtk4 libadwaita xwayland-satellite \
-        adwaita-cursor-theme adwaita-icon-theme adwaita-sans-fonts adwaita-mono-fonts \
+        adwaita-cursor-theme adwaita-icon-theme papirus-icon-theme adwaita-sans-fonts adwaita-mono-fonts \
     && dnf clean all
 # A start-up disk for any computer, not for the one it is made on.
 RUN kernel=$(ls /usr/lib/modules) \

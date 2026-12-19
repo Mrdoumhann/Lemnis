@@ -1,7 +1,6 @@
-//! The shelf of all apps, each in a box of its own as a cartridge, and what is
-//! searched for.
+//! The shelf of all apps, and what is searched for.
 
-use crate::{font, icon, mix, symbol, dock, theme::Tone, Colour, Image, Sheet, Theme};
+use crate::{font, icon, mix, symbol, theme::Tone, Colour, Image, Sheet, Theme};
 
 const CARD: (i32, i32) = (62, 58);
 const STEP: (i32, i32) = (71, 68);
@@ -123,96 +122,61 @@ pub fn colour(id: &str, icon: &Image) -> Colour {
 pub fn draw(theme: &Theme, place: &Place, look: &Look) -> Sheet {
     let mut sheet = Sheet::new(theme, place.width, place.height);
     let (w, h) = (place.width, place.height);
-    let dark = theme.dark();
-    let (back, lines) = (theme.tone(Tone::ShelfBack), theme.tone(Tone::ShelfGrid));
-    let head = theme.tone(Tone::CardHead);
-    let above = if dark || theme.is_set(Tone::ShelfGrid) { lines } else { 0x24243a };
+    let (back, line) = (theme.tone(Tone::ShelfBack), theme.tone(Tone::CardBorder));
+    let (text, dim) = (theme.tone(Tone::CardText), theme.tone(Tone::CardDim));
 
-    // ---- the paper it is on ----
+    // ---- the panel ----
     let image = &mut sheet.image;
-    image.fill(0, 0, w, h, head);
-    image.fill(1, TOP, w - 2, h - TOP - BOTTOM, back);
-    for x in (10..w - 1).step_by(20) {
-        image.fill(x, TOP, 1, h - TOP - BOTTOM, lines);
-        image.fill(x, 1, 1, TOP - 1, above);
-    }
-    for y in (TOP + 10..h - BOTTOM).step_by(20) {
-        image.fill(1, y, w - 2, 1, lines);
-    }
-    dock::strip(image, (1, h - BOTTOM, w - 2, BOTTOM - 1), 60.min(w / 4), theme.tone(Tone::Band), head);
-    let (tab, search) = (theme.tone(Tone::Tab), theme.tone(Tone::Search));
+    image.fill(0, 0, w, h, line);
+    image.fill(1, 1, w - 2, h - 2, back);
+    image.fill(SIDE, h - BOTTOM, w - 2 * SIDE, 1, mix(back, line, 0.6));
 
-    // ---- the tabs above ----
+    // ---- what it is, and the field to search in ----
     let many = if look.searched.is_empty() { "All apps".into() } else { format!("{} found", look.count) };
-    let wide = font::width(&many).max(44);
-    image.lean(12, 3, wide + 20, 14, tab);
-    for i in 0..3 {
-        image.lean(12 + wide + 24 + i * 6, 3, 4 - i, 14, tab);
-    }
     let field = 150.min(w / 2 - 30);
-    let x = w - 14 - field;
-    image.lean(x, 3, field, 14, search);
-    for i in 0..3 {
-        image.lean(x - 20 + i * 6, 3, 2 + i, 14, search);
-    }
-    symbol::draw(image, symbol::SEARCH, x + 12, 5, 0xffffff);
-    sheet.write(&many, 22, 7, wide + 2, false, theme.on);
+    let x = w - SIDE - field;
+    image.round_box(x as f64, 3.0, field as f64, 14.0, 6.0, line);
+    image.round_box(x as f64 + 1.0, 4.0, field as f64 - 2.0, 12.0, 5.0, theme.tone(Tone::Search));
+    symbol::draw(image, symbol::SEARCH, x + 5, 6, dim);
+    sheet.write(&many, SIDE, 7, w - field - 2 * SIDE - 6, false, dim);
     if look.searched.is_empty() {
-        sheet.write("Type to search", x + 27, 7, field - 34, false, theme.tone(Tone::SearchHint));
+        sheet.write("Type to search", x + 20, 7, field - 26, false, theme.tone(Tone::SearchHint));
     } else {
         // The end of it, where one writes.
         let mut shown = look.searched;
-        while !shown.is_empty() && font::width(shown) > field - 40 {
+        while !shown.is_empty() && font::width(shown) > field - 34 {
             shown = &shown[shown.chars().next().map_or(0, char::len_utf8)..];
         }
         if sheet.in_pixels(shown) {
-            sheet.write(shown, x + 27, 7, field - 34, false, 0xffffff);
-            sheet.image.fill(x + 28 + font::width(shown), 6, 1, 9, 0xffffff);
+            sheet.write(shown, x + 20, 7, field - 26, false, text);
+            sheet.image.fill(x + 21 + font::width(shown), 6, 1, 9, text);
         } else {
-            sheet.write(&format!("{shown}|"), x + 27, 7, field - 34, false, 0xffffff);
+            sheet.write(&format!("{shown}|"), x + 20, 7, field - 26, false, text);
         }
     }
 
-    // ---- the boxes ----
+    // ---- the apps ----
     for (index, card) in look.cards.iter().take(place.columns * place.rows).enumerate() {
         let ((x, y), (cw, ch)) = (place.card(index), CARD);
         let image = &mut sheet.image;
-        let name = theme.tone(Tone::BoxText);
-        image.fill(x, y, cw, ch, head);
-        image.fill(x + 1, y + 9, cw - 2, ch - 22, card.colour);
-        image.fill(x + 1, y + 1, 3, 8, theme.accent);
-        if card.kept {
-            symbol::draw(image, symbol::PIN, x + 7, y + 1, name);
-        }
-        for i in 0..3 {
-            image.lean(x + cw - 17 + i * 4, y + 2, 2, 5, 0x6a677a);
-        }
-        let shade = mix(card.colour, head, 0.45);
-        if image.smooth {
-            image.gradient((x + 1, y + ch - 25, cw - 2, 12), shade, 0.0, 0.75, false);
-        }
-        let dithered = !image.smooth;
-        for dx in (1..cw - 1).filter(|_| dithered) {
-            for dy in 0..12 {
-                if Image::dotted(dx, dy, dy as f32 / 16.0) {
-                    image.fill(x + dx, y + ch - 25 + dy, 1, 1, shade);
-                }
-            }
-        }
-        image.put(card.icon, x + (cw - icon::SIZE) / 2, y + 11);
         if look.chosen == Some(index) {
-            image.handles(x - 2, y - 2, cw + 4, ch + 4, theme.tone(Tone::Chosen));
+            let (xf, yf, wf, hf) = (x as f64, y as f64, cw as f64, ch as f64);
+            image.round_box(xf - 2.0, yf - 2.0, wf + 4.0, hf + 4.0, 7.0, theme.accent);
+            image.round_box(xf - 1.0, yf - 1.0, wf + 2.0, hf + 2.0, 6.0, mix(back, theme.accent, 0.14));
         }
-        sheet.write(card.name, x + 3, y + ch - 10, cw - 6, true, name);
+        image.put(card.icon, x + (cw - icon::SIZE) / 2, y + 4);
+        if card.kept {
+            symbol::draw(image, symbol::PIN, x + 2, y + 2, dim);
+        }
+        sheet.write(card.name, x + 1, y + ch - 13, cw - 2, true, text);
     }
-    let pink = theme.tone(Tone::Arrow);
     if look.above {
-        symbol::draw_large(&mut sheet.image, symbol::UP, w - 20, TOP + 8, 2, pink);
+        symbol::draw_large(&mut sheet.image, symbol::UP, w - 20, TOP + 8, 2, dim);
     }
     if look.below {
-        symbol::draw_large(&mut sheet.image, symbol::DOWN, w - 20, h - BOTTOM - 20, 2, pink);
+        symbol::draw_large(&mut sheet.image, symbol::DOWN, w - 20, h - BOTTOM - 20, 2, dim);
     }
-    sheet.write(look.about, 30, h - BOTTOM + 4, w - 60, true, theme.tone(Tone::FootText));
+    sheet.write(look.about, SIDE, h - BOTTOM + 5, w - 2 * SIDE, true, dim);
     sheet.image.round_all(theme);
     sheet
 }

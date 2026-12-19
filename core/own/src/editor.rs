@@ -9,7 +9,7 @@ use std::{
 
 use lemnis_pixels::{
     ask, bar, dock, font, icon, list, lock, mix, notice, shelf, symbol,
-    theme::{self, Edges, Ground, Kind, Part, Prop, Style, What, ORDINARY, PARTS, PIXEL, PROPS},
+    theme::{self, Ground, Kind, Part, Prop, What, ORDINARY, PARTS, PIXEL, PROPS},
     Colour, Sheet, Theme,
 };
 use lemnis_settings as chosen;
@@ -60,21 +60,18 @@ const SWATCH_HIGH: i32 = 34;
 /// What can be looked at that cannot be called up to be changed by.
 const SAMPLES: [&str; 6] = ["Window bars", "Dock", "Menu and level", "Notice", "Lock and password", "All apps"];
 /// Of what is written on what, and how far apart they must be to be read.
-const PAIRS: [(Part, &str, &str, f64); 14] = [
+const PAIRS: [(Part, &str, &str, f64); 11] = [
     (Part::Colours, "text", "surface", 4.5),
     (Part::Colours, "dim", "surface", 4.5),
     (Part::Colours, "on-accent", "accent", 4.5),
     (Part::Colours, "accent", "surface", 3.0),
     (Part::Window, "bar-text", "bar-face", 4.5),
     (Part::Window, "bar-text-idle", "bar-face-idle", 3.0),
-    (Part::Window, "on-accent", "tab", 3.0),
     (Part::Dock, "dock-text", "dock-back", 4.5),
     (Part::Dock, "dock-dim", "dock-back", 4.5),
     (Part::Dock, "dock-accent", "dock-back", 3.0),
     (Part::Cards, "card-text", "card-back", 4.5),
     (Part::Cards, "card-dim", "card-back", 4.5),
-    (Part::Cards, "foot-text", "band", 4.5),
-    (Part::Cards, "box-text", "card-head", 4.5),
 ];
 
 /// How far apart two colours are to be read, from 1 to 21.
@@ -114,14 +111,9 @@ enum Item {
 /// Whether a knob changes anything in a theme as it is.
 fn applies(prop: &Prop, theme: &Theme) -> bool {
     match prop.key {
-        "radius" => theme.edges == Edges::Round,
-        "corner" => !theme.smooth(),
         "fit" | "over" => !theme.picture.is_empty(),
         "spacing" | "weight" => theme.pattern != Ground::Plain,
-        "tab-stripes" => theme.style == Style::Cartridge,
         "shadow-offset" | "shadow-soft" | "shadow-colour" => theme.shadow,
-        "dock-name" | "dock-stripe" => theme.band(),
-        "dock-margin" => !theme.band(),
         // The pixel font comes in one size.
         "title-size" => theme.title_font != PIXEL,
         "font-size" => [theme.title_font, theme.menu_font, theme.text_font].iter().any(|f| *f != PIXEL),

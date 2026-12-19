@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lemnis style sheet</title>
+<style>
+/* A try-out page for how Files and Settings look. The values on the left are the
+   ones the real thing would take (see "Values" at the bottom). Nothing here is
+   loaded by Lemnis. */
+:root {
+  --accent:#3584e4; --onaccent:#fff; --ground:#e9ebf0; --popup:#fff; --surface:#fff; --line:#d5d9e2; --text:#1f2229; --dim:#6b7280;
+  --folder:#5b9be8; --ok:#2ec27e; --warn:#e5a50a; --error:#e01b24;
+  --row:28px; --zebra:.035; --radius:10px; --side-tint:.5; --card-radius:10px; --gap:0px; --side-w:178px; --icon:20px;
+  --font:"Noto Sans"; --title-font:"Noto Sans"; --size:13px; --weight:400; --head-weight:600; --shadow:.35;
+}
+* { box-sizing:border-box; }
+/* scroll bars: thin, the palette's weak text colour over nothing, round */
+.rows, .side, .page, #stage, .menu { scrollbar-width:thin; scrollbar-color:color-mix(in srgb,var(--dim) 55%,transparent) transparent; }
+.rows::-webkit-scrollbar, .side::-webkit-scrollbar, .page::-webkit-scrollbar { width:10px; }
+.rows::-webkit-scrollbar-track, .side::-webkit-scrollbar-track, .page::-webkit-scrollbar-track { background:transparent; }
+.rows::-webkit-scrollbar-thumb, .side::-webkit-scrollbar-thumb, .page::-webkit-scrollbar-thumb { background:color-mix(in srgb,var(--dim) 55%,transparent); border-radius:5px; border:2px solid transparent; background-clip:padding-box; }
+#panel { scrollbar-width:thin; scrollbar-color:#5a6275 transparent; }
+body { margin:0; font:var(--weight) var(--size)/1.3 var(--font),system-ui,sans-serif; background:#b9bfca; color:var(--text); display:flex; min-height:100vh; }
+body.dark-page { background:#0d0e11; }
+#panel { width:270px; flex:none; background:#262a33; color:#e8eaf0; padding:14px; overflow:auto; height:100vh; position:sticky; top:0; }
+#panel h2 { font-size:13px; margin:14px 0 6px; color:#9fb4d6; text-transform:uppercase; letter-spacing:.05em; }
+#panel label { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:6px 0; }
+#panel input[type=range] { width:130px; accent-color:#6ea8fe; }
+#panel output { width:38px; text-align:right; color:#9fb4d6; }
+#panel select, #panel input[type=color] { width:130px; }
+#panel textarea { width:100%; height:190px; background:#1a1d23; color:#cfe0ff; border:1px solid #3a4050; border-radius:6px; font:11px monospace; }
+#stage { flex:1; padding:28px; display:flex; flex-direction:column; gap:28px; align-items:center; overflow:auto; }
+
+/* ---- a window ---- */
+.win { width:760px; height:470px; background:var(--surface); color:var(--text); border-radius:var(--radius); box-shadow:0 14px 40px rgba(0,0,0,var(--shadow)),0 0 0 1px rgba(0,0,0,.12); display:flex; flex-direction:column; overflow:hidden; }
+.title { height:36px; display:flex; align-items:center; padding:0 12px; gap:8px; flex:none; background:var(--surface); border-bottom:1px solid var(--line); }
+.merged .title { border-bottom:none; }
+.dots { display:flex; gap:7px; }
+.dots i { width:12px; height:12px; border-radius:50%; background:var(--line); display:block; }
+.merged .dots i:nth-child(1) { background:#ff5f57; } .merged .dots i:nth-child(2) { background:#febc2e; } .merged .dots i:nth-child(3) { background:#28c840; }
+.title b { font-family:var(--title-font),system-ui,sans-serif; font-weight:var(--head-weight); margin:0 auto; }
+.body { flex:1; display:flex; min-height:0; }
+
+/* sidebar: one shape for Files and Settings */
+.side { width:var(--side-w); flex:none; background:color-mix(in srgb, var(--ground) calc(var(--side-tint)*100%), var(--surface)); border-right:1px solid var(--line); padding:10px 8px; overflow:auto; }
+.group { font-size:calc(var(--size) - 2px); font-weight:var(--head-weight); color:var(--dim); margin:12px 8px 4px; }
+.group:first-child { margin-top:2px; }
+.item { display:flex; align-items:center; gap:9px; height:calc(var(--row) - 2px); padding:0 8px; border-radius:calc(var(--radius) - 4px); margin:calc(1px + var(--gap)/2) 0; white-space:nowrap; }
+.item.on { background:var(--accent); color:var(--onaccent); }
+body[data-select=soft] .item.on, body[data-select=soft] .row.on { background:color-mix(in srgb,var(--accent) 22%,transparent) !important; color:var(--text); }
+body[data-select=outline] .item.on, body[data-select=outline] .row.on { background:transparent !important; color:var(--text); box-shadow:inset 0 0 0 2px var(--accent); }
+.ico { width:var(--icon); height:var(--icon); flex:none; display:grid; place-items:center; border-radius:5px; }
+.ico svg { width:70%; height:70%; fill:none; stroke:#fff; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+body[data-icons=plain] .ico { background:none !important; }
+body[data-icons=plain] .ico svg { stroke:var(--dim); width:17px; height:17px; }
+body[data-icons=plain] .item.on .ico svg { stroke:currentColor; }
+body[data-icons=none] .ico { display:none; }
+
+/* main area */
+.main { flex:1; display:flex; flex-direction:column; min-width:0; background:var(--surface); }
+.bar { height:40px; display:flex; align-items:center; gap:8px; padding:0 10px; border-bottom:1px solid var(--line); flex:none; }
+.merged .bar { display:none; }
+.merged .title .tools { display:flex; }
+.tools { display:none; align-items:center; gap:6px; }
+.btn { height:24px; min-width:28px; padding:0 8px; border:1px solid var(--line); background:var(--ground); border-radius:calc(var(--radius) - 3px); display:grid; place-items:center; color:var(--text); }
+.path { color:var(--dim); } .path b { color:var(--text); font-weight:600; }
+.sp { flex:1; }
+
+/* list: stripes come from the row number, one rule for all lists */
+.head { display:flex; height:26px; align-items:center; padding:0 14px; color:var(--dim); font-size:calc(var(--size) - 1px); font-weight:var(--head-weight); border-bottom:1px solid var(--line); flex:none; }
+.head span:nth-child(1) { flex:1; } .head span:nth-child(2) { width:90px; } .head span:nth-child(3) { width:130px; } .head span:nth-child(4) { width:130px; }
+.rows { flex:1; overflow:auto; padding:0 6px; }
+.row { display:flex; align-items:center; height:var(--row); padding:0 8px; border-radius:calc(var(--radius) - 4px); margin:calc(var(--gap)/2) 0; }
+.row:nth-child(even) { background:color-mix(in srgb, var(--text) calc(var(--zebra)*100%), transparent); }
+.row.on { background:var(--accent) !important; color:var(--onaccent); }
+.row span:nth-child(1) { flex:1; display:flex; align-items:center; gap:8px; }
+.row span:nth-child(2) { width:90px; color:var(--dim); } .row span:nth-child(3) { width:130px; color:var(--dim); } .row span:nth-child(4) { width:130px; color:var(--dim); }
+.row.on span { color:inherit !important; }
+.f { width:18px; height:14px; border-radius:3px; background:var(--folder); display:inline-block; position:relative; }
+.f.d { width:14px; height:18px; background:#fff; border:1px solid var(--line); }
+.foot { height:28px; border-top:1px solid var(--line); display:flex; align-items:center; padding:0 12px; color:var(--dim); flex:none; }
+
+/* settings page: grouped cards */
+.page { flex:1; overflow:auto; padding:16px 22px; background:color-mix(in srgb, var(--ground) 55%, var(--surface)); }
+.page h1 { font-family:var(--title-font),system-ui,sans-serif; font-weight:var(--head-weight); font-size:calc(var(--size) + 5px); margin:0 0 12px; }
+.card { background:var(--surface); border-radius:var(--card-radius); box-shadow:0 0 0 1px var(--line); margin-bottom:14px; }
+.line { display:flex; align-items:center; justify-content:space-between; min-height:var(--row); padding:6px 14px; }
+.line + .line { border-top:1px solid var(--line); }
+.line small { color:var(--dim); }
+.sw { width:34px; height:20px; border-radius:10px; background:var(--accent); position:relative; flex:none; }
+.sw::after { content:""; position:absolute; right:2px; top:2px; width:16px; height:16px; border-radius:50%; background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.3); }
+.sw.off { background:var(--line); } .sw.off::after { right:auto; left:2px; }
+.note { color:var(--dim); margin:-4px 4px 14px; font-size:calc(var(--size) - 1px); }
+.dot { width:8px; height:8px; border-radius:50%; display:inline-block; margin-right:6px; background:var(--ok); }
+.dot.w { background:var(--warn); } .dot.e { background:var(--error); }
+/* sliders: the track and the thumb come from the palette, in light and dark alike */
+.slide { appearance:none; -webkit-appearance:none; width:170px; height:20px; background:transparent; margin:0; accent-color:var(--accent); }
+.slide::-webkit-slider-runnable-track { height:6px; border-radius:3px; background:linear-gradient(to right,var(--accent) var(--v,50%),var(--line) var(--v,50%)); }
+.slide::-webkit-slider-thumb { -webkit-appearance:none; width:18px; height:18px; margin-top:-6px; border-radius:50%; background:var(--thumb,#fff); box-shadow:0 0 0 1px color-mix(in srgb,var(--text) 25%,transparent),0 1px 3px rgba(0,0,0,.3); }
+.slide::-moz-range-track { height:6px; border-radius:3px; background:var(--line); }
+.slide::-moz-range-progress { height:6px; border-radius:3px; background:var(--accent); }
+.slide::-moz-range-thumb { width:16px; height:16px; border:0; border-radius:50%; background:var(--thumb,#fff); box-shadow:0 0 0 1px color-mix(in srgb,var(--text) 25%,transparent),0 1px 3px rgba(0,0,0,.3); }
+.menu { position:absolute; background:var(--popup); color:var(--text); border-radius:var(--radius); box-shadow:0 8px 26px rgba(0,0,0,calc(var(--shadow)*.8)),0 0 0 1px var(--line); padding:5px; min-width:170px; z-index:3; }
+.menu div { height:calc(var(--row) - 4px); display:flex; align-items:center; padding:0 10px; border-radius:calc(var(--radius) - 4px); }
+.menu div.on { background:var(--accent); color:var(--onaccent); }
+.menu hr { border:0; border-top:1px solid var(--line); margin:4px 2px; }
+.win { position:relative; }
+.pal { display:flex; gap:3px; margin-top:6px; } .pal i { width:22px; height:14px; border-radius:3px; display:block; box-shadow:0 0 0 1px rgba(255,255,255,.15); }
+</style>
+</head>
+<body data-icons="tile">
+<div id="panel">
+  <h2>Palette</h2>
+  <label>Colours <select id="pal"></select></label>
+  <div class="pal" id="swatch"></div>
+  <label>Accent <input type="color" id="accent" value="#3584e4"></label>
+  <label>Own accent <input type="checkbox" id="own"></label>
+  <h2>Fonts</h2>
+  <label>Text <select id="font"></select></label>
+  <label>Titles <select id="tfont"></select></label>
+  <label>Size <input type="range" id="size" min="11" max="17" step=".5" value="13"><output></output></label>
+  <label>Weight <select id="weight"><option>300</option><option selected>400</option><option>500</option></select></label>
+  <label>Title weight <select id="hweight"><option>400</option><option>500</option><option selected>600</option><option>700</option></select></label>
+  <h2>Windows</h2>
+  <label>Icons <select id="icons"><option value="tile">Coloured tiles</option><option value="accent">Accent tiles</option><option value="plain">Plain, grey</option><option value="none">None</option></select></label>
+  <label>Icon size <input type="range" id="icon" min="14" max="28" value="20"><output></output></label>
+  <label>Selection <select id="select"><option value="fill">Filled</option><option value="soft">Soft</option><option value="outline">Outline</option></select></label>
+  <label>Title and tools <select id="merge"><option value="no">Two strips (as now)</option><option value="yes">One strip</option></select></label>
+  <label>Sidebar width <input type="range" id="sidew" min="130" max="240" value="178"><output></output></label>
+  <label>Sidebar tint <input type="range" id="tint" min="0" max="100" value="50"><output></output></label>
+  <label>Shadow <input type="range" id="shadow" min="0" max="70" value="35"><output></output></label>
+  <h2>Lists</h2>
+  <label>Row height <input type="range" id="row" min="22" max="40" value="28"><output></output></label>
+  <label>Space between rows <input type="range" id="gap" min="0" max="8" value="0"><output></output></label>
+  <label>Stripes <input type="range" id="zebra" min="0" max="12" value="4" step=".5"><output></output></label>
+  <label>Corner radius <input type="range" id="radius" min="0" max="16" value="10"><output></output></label>
+  <label>Card radius <input type="range" id="card" min="0" max="16" value="10"><output></output></label>
+  <h2>Values</h2>
+  <textarea id="out" readonly></textarea>
+</div>
+<div id="stage">
+  <!-- Files -->
+  <div class="win" id="files">
+    <div class="title"><div class="dots"><i></i><i></i><i></i></div>
+      <div class="tools"><span class="btn">☰</span><span class="btn">←</span><span class="btn">→</span></div>
+      <b>Work</b></div>
+    <div class="body">
+      <div class="side">
+        <div class="item"><span class="ico" style="background:#8e8e93"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg></span>Recent</div>
+        <div class="item"><span class="ico" style="background:#f5a623"><svg viewBox="0 0 16 16"><path d="M8 2l1.9 4 4.1.5-3 2.9.8 4.1L8 11.5 4.2 13.5 5 9.4 2 6.5 6.1 6z"/></svg></span>Starred</div>
+        <div class="group">Places</div>
+        <div class="item"><span class="ico" style="background:#4a90e2"><svg viewBox="0 0 16 16"><path d="M2 8l6-5 6 5M4 7v6h8V7"/></svg></span>Home</div>
+        <div class="item"><span class="ico" style="background:#4a90e2"><svg viewBox="0 0 16 16"><path d="M3 2h7l3 3v9H3zM10 2v3h3"/></svg></span>Documents</div>
+        <div class="item"><span class="ico" style="background:#34c759"><svg viewBox="0 0 16 16"><path d="M8 2v8M4.5 7L8 10.5 11.5 7M3 13h10"/></svg></span>Downloads</div>
+        <div class="item"><span class="ico" style="background:#ff375f"><svg viewBox="0 0 16 16"><path d="M6 12V4l7-1.5V10M6 12a1.8 1.8 0 11-3.6 0A1.8 1.8 0 016 12zm7-2a1.8 1.8 0 11-3.6 0A1.8 1.8 0 0113 10z"/></svg></span>Music</div>
+        <div class="item"><span class="ico" style="background:#af52de"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 11l4-3.5 3 2.5 2-1.5 3 2.5"/></svg></span>Pictures</div>
+        <div class="item"><span class="ico" style="background:#8e8e93"><svg viewBox="0 0 16 16"><path d="M3 4h10M6 4V2.5h4V4M4.5 4l.7 9h5.6l.7-9"/></svg></span>Trash</div>
+        <div class="group">Bookmarks</div>
+        <div class="item on"><span class="ico" style="background:#4a90e2"><svg viewBox="0 0 16 16"><path d="M2 4.5h4.5L8 6h6v7H2z"/></svg></span>Work</div>
+        <div class="group">Devices</div>
+        <div class="item"><span class="ico" style="background:#8e8e93"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12"/></svg></span>Other Locations</div>
+      </div>
+      <div class="main">
+        <div class="bar"><span class="btn">←</span><span class="btn">→</span><span class="path">Home &nbsp;/&nbsp; <b>Work</b></span><span class="sp"></span><span class="btn">⌕</span><span class="btn">☷</span><span class="btn">☰</span></div>
+        <div class="head"><span>Name ↑</span><span>Size</span><span>Type</span><span>Modified</span></div>
+        <div class="rows" id="rows"></div>
+        <div class="foot">“report.pdf” selected (1.2 MB)</div>
+      </div>
+    </div>
+    <div class="menu" style="right:70px;top:210px"><div>Open</div><div>Open With…</div><hr><div class="on">Copy</div><div>Move to Trash</div><hr><div>Properties</div></div>
+  </div>
+
+  <!-- Settings -->
+  <div class="win" id="settings">
+    <div class="title"><div class="dots"><i></i><i></i><i></i></div><b>Settings — Bluetooth</b></div>
+    <div class="body">
+      <div class="side" id="sset"></div>
+      <div class="main">
+        <div class="page">
+          <h1>Bluetooth</h1>
+          <div class="card">
+            <div class="line"><span>Bluetooth</span><span class="sw"></span></div>
+            <div class="line"><span>Visible to other devices<br><small>As “this computer” while this page is open</small></span><span class="sw off"></span></div>
+            <div class="line"><span>Volume</span><input class="slide" id="s1" type="range" min="0" max="100" value="65"></div>
+            <div class="line"><span>Text size</span><input class="slide" id="s2" type="range" min="0" max="100" value="30"></div>
+          </div>
+          <div class="note">My devices</div>
+          <div class="card" id="dev"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const files = [
+  ['Inner','Folder','',  '12 items','Today',true], ['Invoices','Folder','','4 items','Yesterday',true],
+  ['notes.txt','Text','1.4 kB','Plain text','10:42',false], ['photo.png','Image','3.0 MB','PNG image','Dec 14',false],
+  ['report.pdf','Document','1.2 MB','PDF document','Dec 12',false], ['song.ogg','Audio','4.8 MB','Ogg audio','Dec 9',false],
+  ['todo.md','Text','812 bytes','Markdown','Dec 4',false], ['video.mkv','Video','212.4 MB','Matroska video','Nov 30',false],
+  ['archive.zip','Archive','18.7 MB','Zip archive','Nov 21',false], ['song2.ogg','Audio','5.1 MB','Ogg audio','Nov 2',false]
+];
+$('rows').innerHTML = files.map((f,i) =>
+  `<div class="row ${i==4?'on':''}"><span><i class="f ${f[5]?'':'d'}"></i>${f[0]}</span><span>${f[2]||f[3]}</span><span>${f[5]?'Folder':f[3]}</span><span>${f[4]}</span></div>`).join('');
+
+const tab = (name,col,d,on) => `<div class="item ${on?'on':''}"><span class="ico" style="background:${col}"><svg viewBox="0 0 16 16"><path d="${d}"/></svg></span>${name}</div>`;
+const tabs = [
+ ['group','Appearance'],
+ ['Look','#4a90e2','M8 2a6 6 0 100 12 3 3 0 000-4 2 2 0 012-2h2A6 6 0 008 2z'],['Theme','#af52de','M3 13l7-7 3 3-7 7zM10 3l3 3'],['Screen','#5ac8fa','M2 3h12v8H2zM6 14h4'],
+ ['group','Hardware'],
+ ['Mouse','#8e8e93','M5 2h6a2 2 0 012 2v6a5 5 0 01-10 0V4a2 2 0 012-2zM8 2v5'],['Keyboard','#8e8e93','M2 5h12v7H2zM5 8h1M8 8h1M11 8h0M5 10h6'],['Sound','#ff375f','M3 6h3l4-3v10L6 10H3zM12 5.5a3.5 3.5 0 010 5'],
+ ['Bluetooth','#0a84ff','M5 5l6 6-3 3V2l3 3-6 6',true],['Power','#34c759','M8 2v6M4.5 4.5a5 5 0 107 0'],
+ ['group','System'],
+ ['Network','#0a84ff','M2 6a9 9 0 0112 0M4 8.5a6 6 0 018 0M6 11a3 3 0 014 0'],['Notifications','#ff3b30','M4 11V7a4 4 0 018 0v4l1 1H3zM7 14h2'],['Date and time','#8e8e93','M8 2a6 6 0 100 12A6 6 0 008 2zM8 5v3l2 1.5'],['Language','#5856d6','M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12M8 2a6 6 0 100 12'],
+ ['Accessibility','#0a84ff','M8 3.5a1 1 0 100-.01M3 6h10M8 6v3M6 13l2-4 2 4'],['Privacy','#4a90e2','M8 2l5 2v4c0 3-2.5 5-5 6-2.5-1-5-3-5-6V4z'],['User','#8e8e93','M8 8a3 3 0 100-6 3 3 0 000 6zM2.5 14a5.5 5.5 0 0111 0'],['About','#8e8e93','M8 2a6 6 0 100 12A6 6 0 008 2zM8 7v4M8 5h0']
+];
+$('sset').innerHTML = tabs.map(t => t[0]=='group' ? `<div class="group">${t[1]}</div>` : tab(t[0],t[1],t[2],t[3])).join('');
+const dev = [['Headphones','Connected',''],['Keyboard','Paired','w'],['Speaker','Out of reach','e']];
+$('dev').innerHTML = dev.map(d => `<div class="line"><span>${d[0]}</span><small><i class="dot ${d[2]}"></i>${d[1]}</small></div>`).join('');
+
+const PALETTES = [{"name":"Lemnis","group":"Lemnis core","base":"#ffffff","panel":"#e9ebf0","popup":"#ffffff","text":"#1f2229","weak":"#6b7280","accent":"#3584e4","onAccent":"#ffffff","line":"#d5d9e2","folder":"#5b9be8","ok":"#2ec27e","warn":"#e5a50a","error":"#e01b24"},{"name":"Lemnis dark","group":"Lemnis core","base":"#22262e","panel":"#16181d","popup":"#22262e","text":"#e8eaf0","weak":"#9097a6","accent":"#6ea8fe","onAccent":"#ffffff","line":"#383d49","folder":"#5b9be8","ok":"#2ec27e","warn":"#e5a50a","error":"#e01b24"},{"name":"Lemnis contrast","group":"Lemnis core","base":"#ffffff","panel":"#ffffff","popup":"#ffffff","text":"#000000","weak":"#333333","accent":"#0030c0","onAccent":"#ffffff","line":"#000000","folder":"#5b9be8","ok":"#2ec27e","warn":"#e5a50a","error":"#e01b24"},{"name":"Lemnis","group":"Curated","base":"#262626","panel":"#171717","popup":"#1c1c1c","text":"#c7c7c7","weak":"#9e9e9e","accent":"#dfc8d6","onAccent":"#614c51","line":null,"folder":"#98768b","ok":"#57e389","warn":"#f8b84e","error":"#f66151"},{"name":"Purple","group":"Curated","base":"#281e2f","panel":"#2c2333","popup":"#302836","text":"#ffffff","weak":"#acacac","accent":"#bda7dc","onAccent":"#393041","line":null,"folder":"#8469ab","ok":"#6bcf7f","warn":"#e8b44c","error":"#ec6a5e"},{"name":"Mist","group":"Curated","base":"#262626","panel":"#1a1a1a","popup":"#2e2e2e","text":"#bcbcbc","weak":"#9f9d9d","accent":"#8fafd7","onAccent":"#1e1e1e","line":null,"folder":"#6a89af","ok":"#87af87","warn":"#ffffaf","error":"#ff8700"},{"name":"Sage","group":"Curated","base":"#1c1c1c","panel":"#161616","popup":"#262826","text":"#ddeedd","weak":"#949e94","accent":"#afcaaf","onAccent":"#454f45","line":null,"folder":"#728156","ok":"#88aa22","warn":"#ffa75d","error":"#cc5533"},{"name":"Frost","group":"Curated","base":"#2e3440","panel":"#242932","popup":"#373d48","text":"#d8dee9","weak":"#a1a7b5","accent":"#abbdce","onAccent":"#3d4552","line":null,"folder":"#6f859b","ok":"#a3be8c","warn":"#ebcb8b","error":"#bf616a"},{"name":"Dusk","group":"Curated","base":"#222235","panel":"#1b1b29","popup":"#2d2d3f","text":"#ffffff","weak":"#ababb2","accent":"#ea8f57","onAccent":"#542d17","line":null,"folder":"#b9622d","ok":"#06c993","warn":"#9700be","error":"#f60055"},{"name":"Apricot","group":"Curated","base":"#424043","panel":"#333234","popup":"#4b494c","text":"#fcfcfa","weak":"#bababa","accent":"#e3a068","onAccent":"#573b23","line":null,"folder":"#975a20","ok":"#a9dc76","warn":"#fce94f","error":"#fc6386"},{"name":"Amber","group":"Curated","base":"#1c1c1c","panel":"#161616","popup":"#252525","text":"#d0d0d0","weak":"#8c8c8c","accent":"#ffbb29","onAccent":"#5f4611","line":null,"folder":"#c38604","ok":"#afd700","warn":"#af87d7","error":"#5faf5f"},{"name":"Deep Sea","group":"Curated","base":"#191c27","panel":"#14161e","popup":"#20232b","text":"#c3bda7","weak":"#979487","accent":"#3097c6","onAccent":"#14161e","line":null,"folder":"#247ea8","ok":"#a6a75d","warn":"#dcdf7c","error":"#ac3835"},{"name":"Graphite","group":"Curated","base":"#141414","panel":"#101010","popup":"#1a1b1b","text":"#94a3a5","weak":"#818c8d","accent":"#81a2be","onAccent":"#101010","line":null,"folder":"#4d6880","ok":"#b5bd68","warn":"#f0c674","error":"#cc6666"},{"name":"Honey","group":"Curated","base":"#1b1d1e","panel":"#151717","popup":"#232526","text":"#bbbbbb","weak":"#929696","accent":"#ffaf00","onAccent":"#151717","line":null,"folder":"#cb8b01","ok":"#5fe0b1","warn":"#6df2ff","error":"#9d66f6"},{"name":"Orchid","group":"Curated","base":"#2f2f2f","panel":"#252525","popup":"#383838","text":"#dfdfdf","weak":"#b1aaaa","accent":"#ed86c9","onAccent":"#252525","line":null,"folder":"#7f436a","ok":"#119955","warn":"#dfe048","error":"#d0555f"},{"name":"Amethyst","group":"Curated","base":"#171423","panel":"#12101b","popup":"#1e1b29","text":"#b0b0b0","weak":"#88878c","accent":"#ad81c2","onAccent":"#12101b","line":null,"folder":"#7f4997","ok":"#53aa5e","warn":"#b2dc87","error":"#f0729a"},{"name":"Dusty Rose","group":"Curated","base":"#282828","panel":"#1f1f1f","popup":"#32312f","text":"#ebdbb2","weak":"#9e988a","accent":"#d3869b","onAccent":"#1f1f1f","line":null,"folder":"#9c4f63","ok":"#b8bb26","warn":"#fabd2f","error":"#fb4934"},{"name":"Lantern","group":"Curated","base":"#262626","panel":"#1e1e1e","popup":"#312e2b","text":"#ffcb83","weak":"#ad8c60","accent":"#ffbe55","onAccent":"#1e1e1e","line":null,"folder":"#9a6a1d","ok":"#f6ff40","warn":"#ffe36e","error":"#ff8c68"},{"name":"Tide","group":"Curated","base":"#1f1f28","panel":"#18181f","popup":"#28282f","text":"#dcd7ba","weak":"#9a988d","accent":"#7fb4ca","onAccent":"#18181f","line":null,"folder":"#4f7687","ok":"#98bb6c","warn":"#e6c384","error":"#e82424"}];
+const FONTS = ['Noto Sans','Cantarell','Adwaita Sans','DejaVu Sans','Liberation Sans','Nimbus Sans','Bitstream Vera Sans','Noto Serif','DejaVu Serif','Adwaita Mono','DejaVu Sans Mono','system-ui'];
+for (const id of ['font','tfont']) $(id).innerHTML = FONTS.map(f => `<option>${f}</option>`).join('');
+let group = '';
+$('pal').innerHTML = PALETTES.map((p,i) => (p.group != group ? (group = p.group, `</optgroup><optgroup label="${p.group}">`) : '') + `<option value="${i}">${p.name}</option>`).join('').replace('</optgroup>','') + '</optgroup>';
+const lum = c => { const [r,g,b] = [1,3,5].map(i => parseInt(c.substr(i,2),16)); return (r*299+g*587+b*114)/255000; };
+const root = document.documentElement.style;
+let lastPal = -1;
+function sync() {
+  const p = PALETTES[$('pal').value];
+  if (lastPal != $('pal').value) { lastPal = $('pal').value; $('accent').value = p.accent; $('own').checked = false; }
+  const accent = $('own').checked ? $('accent').value : p.accent;
+  if (!$('own').checked) $('accent').value = p.accent;
+  const dark = lum(p.base) < .5;
+  document.body.classList.toggle('dark-page', dark);
+  document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+  const set = (k,v) => root.setProperty(k,v);
+  set('--accent',accent); set('--onaccent', ($('own').checked || p.group == 'Lemnis core') ? (lum(accent) > .55 ? '#16181d' : '#ffffff') : p.onAccent);
+  set('--surface',p.base); set('--ground',p.panel); set('--popup',p.popup); set('--text',p.text); set('--dim',p.weak);
+  set('--line', p.line || `color-mix(in srgb, ${p.text} 16%, ${p.base})`);
+  set('--folder',p.folder); set('--ok',p.ok); set('--warn',p.warn); set('--error',p.error);
+  set('--thumb', dark ? '#e8eaf0' : '#ffffff');
+  $('swatch').innerHTML = [p.base,p.panel,p.popup,p.text,p.weak,accent,p.folder,p.ok,p.warn,p.error].map(c => `<i style="background:${c}"></i>`).join('');
+  document.body.dataset.icons = $('icons').value;
+  document.body.dataset.select = $('select').value;
+  const merged = $('merge').value == 'yes';
+  $('files').classList.toggle('merged', merged);
+  $('settings').classList.toggle('merged', merged);
+  set('--font', `"${$('font').value}"`); set('--title-font', `"${$('tfont').value}"`);
+  set('--size', $('size').value + 'px'); set('--weight', $('weight').value); set('--head-weight', $('hweight').value);
+  set('--row', $('row').value + 'px'); set('--gap', $('gap').value + 'px');
+  set('--zebra', $('zebra').value / 100); set('--radius', $('radius').value + 'px'); set('--card-radius', $('card').value + 'px');
+  set('--side-tint', $('tint').value / 100); set('--side-w', $('sidew').value + 'px'); set('--icon', $('icon').value + 'px');
+  set('--shadow', $('shadow').value / 100);
+  for (const id of ['size','row','gap','zebra','radius','card','tint','sidew','icon','shadow']) $(id).nextElementSibling.textContent = $(id).value;
+  for (const id of ['s1','s2']) $(id).style.setProperty('--v', $(id).value + '%');
+  $('out').value =
+`palette         = ${p.name}${$('own').checked ? '  (own accent ' + accent + ')' : ''}
+mode            = ${dark ? 'dark' : 'light'} (from the base colour)
+text-font       = ${$('font').value}
+title-font      = ${$('tfont').value}
+font-size       = ${$('size').value}
+weight          = ${$('weight').value}  (titles ${$('hweight').value})
+icons           = ${$('icons').value}, ${$('icon').value}px
+selection       = ${$('select').value}
+title-and-tools = ${merged ? 'one strip' : 'two strips'}
+sidebar         = ${$('sidew').value}px wide, tint ${$('tint').value}%
+shadow          = ${$('shadow').value}%
+row-height      = ${$('row').value}, space ${$('gap').value}
+stripes         = ${$('zebra').value}%
+radius          = ${$('radius').value}, cards ${$('card').value}`;
+}
+document.querySelectorAll('#panel input,#panel select').forEach(e => e.addEventListener('input', sync));
+document.querySelectorAll('.slide').forEach(e => e.addEventListener('input', sync));
+sync();
+</script>
+</body>
+</html>

@@ -9,6 +9,8 @@
 mod editor;
 mod field;
 mod files;
+mod mimes;
+mod net;
 mod note_store;
 mod notes;
 mod portal;

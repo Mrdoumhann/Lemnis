@@ -42,6 +42,8 @@ pub enum Goal {
     Recent,
     Starred,
     Trash,
+    /// All the disks and servers.
+    Other,
     /// Not opened yet: its device.
     Closed(String),
 }
@@ -61,10 +63,10 @@ pub struct Place {
 pub fn all(disks: &[Place]) -> Vec<Place> {
     let place = |name: String, path: PathBuf| Place { name, goal: Goal::Folder(path), device: None, first: false, kept: None };
     let named = |p: &Path| p.file_name().map_or_else(|| "/".into(), |n| n.to_string_lossy().into_owned());
-    let mut all = vec![place("Home".into(), home())];
-    all.push(Place { goal: Goal::Recent, ..place("Recent".into(), PathBuf::new()) });
+    let mut all = vec![Place { goal: Goal::Recent, ..place("Recent".into(), PathBuf::new()) }];
     all.push(Place { goal: Goal::Starred, ..place("Starred".into(), PathBuf::new()) });
-    for name in ["DESKTOP", "DOCUMENTS", "DOWNLOAD", "PICTURES", "MUSIC", "VIDEOS"] {
+    all.push(place("Home".into(), home()));
+    for name in ["DOCUMENTS", "DOWNLOAD", "MUSIC", "PICTURES", "VIDEOS"] {
         all.extend(own(&format!("XDG_{name}_DIR")).map(|p| place(named(&p), p)));
     }
     all.push(Place { goal: Goal::Trash, ..place("Trash".into(), PathBuf::new()) });
@@ -79,8 +81,18 @@ pub fn all(disks: &[Place]) -> Vec<Place> {
         all.push(Place { first, kept: Some(i), ..place(name, path) });
         first = false;
     }
-    all.push(Place { first: true, ..place("Computer".into(), "/".into()) });
-    all.extend(disks.iter().cloned());
+    let mut first = true;
+    for disk in disks.iter().cloned().chain(crate::net::mounted().into_iter().map(|(shown, mount)| Place {
+        name: crate::net::parse(&shown).map_or_else(|_| shown.clone(), |a| a.short()),
+        goal: Goal::Folder(mount.clone()),
+        device: Some(format!("net:{}", mount.display())),
+        first: false,
+        kept: None,
+    })) {
+        all.push(Place { first, ..disk });
+        first = false;
+    }
+    all.push(Place { first: true, goal: Goal::Other, ..place("Other Locations".into(), PathBuf::new()) });
     all
 }
 
@@ -257,6 +269,10 @@ fn seconds(text: &str) -> i64 {
 
 /// Opens a disk, or makes it ready to be taken out.
 pub fn udisks(what: &str, device: &str) -> Result<(), String> {
+    // A server is let go of as a disk is.
+    if let Some(mount) = device.strip_prefix("net:") {
+        return if what == "unmount" { crate::net::disconnect(Path::new(mount)) } else { Ok(()) };
+    }
     let out = Command::new("udisksctl").args([what, "-b", device]).env("LC_ALL", "C.UTF-8").output();
     let out = out.map_err(|_| "udisks is not installed".to_string())?;
     if out.status.success() {

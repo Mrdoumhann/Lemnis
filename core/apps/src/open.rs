@@ -165,7 +165,7 @@ mod tests {
     #[test]
     fn chosen_once() {
         let config = std::env::temp_dir().join(format!("lemnis-open-{}", std::process::id()));
-        let places = Places { data: vec![], config: config.clone(), path: vec![], language: String::new(), desktop: "Lemnis".into() };
+        let places = Places { data: vec![], config: config.clone(), path: vec![], language: String::new(), desktop: "Lemnis".into(), icons: String::new() };
         let file = config.join("lemnis-mimeapps.list");
         choose(&places, "a", &["image/png", "text/plain"]).unwrap();
         let more = fs::read_to_string(&file).unwrap() + "[Added Associations]\nimage/png=z.desktop\n";

@@ -271,11 +271,12 @@ impl Lemnis {
         let room = self.room();
         let (width, height) = ((room.width / UNIT as f64) as i32, (room.height / UNIT as f64) as i32);
         let whole = !self.dock_shown();
+        let quiet = self.settings.is_on("do-not-disturb");
         let mut y = MARGIN;
         let mut all = Vec::new();
         for (i, card) in self.notices.cards.iter().enumerate().skip(self.notices.past) {
             let notice = &card.notice;
-            if whole && !notice.urgent && notice.file.is_none() {
+            if (whole || quiet) && !notice.urgent && notice.file.is_none() {
                 continue;
             }
             let place = Place::new(self.theme, width - self.theme.n(Num::NoticeWidth) - MARGIN, y, card.lines.len(), notice.buttons.len());
@@ -349,7 +350,7 @@ impl Lemnis {
         if self.notices.drawn.as_ref().is_some_and(|(was, _)| *was == is) {
             return Ok(());
         }
-        let smooth = self.theme.smooth() as usize;
+        let smooth = 1usize;
         let unknown = &self.notices.unknown.get_or_insert_with(|| icon::both(icon::Kind::Any))[smooth];
         let own = &self.notices.own.get_or_insert_with(|| icon::both(icon::Kind::Images))[smooth];
         let mut sheets = Vec::new();

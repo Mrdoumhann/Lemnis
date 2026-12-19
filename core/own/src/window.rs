@@ -83,6 +83,7 @@ pub enum Key {
     F2,
     F5,
     F9,
+    F10,
 }
 
 impl Key {
@@ -104,6 +105,7 @@ impl Key {
             Keysym::F2 => Self::F2,
             Keysym::F5 => Self::F5,
             Keysym::F9 => Self::F9,
+            Keysym::F10 => Self::F10,
             sym => Self::Letter(sym.key_char().filter(|c| !c.is_control())?),
         })
     }
@@ -208,6 +210,8 @@ pub trait App {
         (&[], false)
     }
     /// Pasted, or let go at a place.
+    /// The keys held as something is dropped, told just before `given`.
+    fn keys_held(&mut self, _held: Held) {}
     fn given(&mut self, _kind: &'static str, _data: Vec<u8>, _at: Option<(i32, i32)>) {}
     /// To be woken again and again.
     fn every(&self) -> Option<Duration> {
@@ -280,6 +284,7 @@ pub fn run(make: impl FnOnce(Wake) -> Box<dyn App>) -> Result<(), Box<dyn std::e
                 offer.finish();
                 offer.destroy();
             }
+            host.app.keys_held(host.held);
             host.app.given(kind, data, at);
             host.dirty = true;
         }

@@ -138,6 +138,11 @@ class Computer:
                 self.events({'type': 'key', 'data': {'down': down, 'key': {'type': 'qcode', 'data': name}}})
                 time.sleep(0.03)
 
+    def hold(self, name, down):
+        """One key held down, or let go."""
+        self.events({'type': 'key', 'data': {'down': down, 'key': {'type': 'qcode', 'data': name}}})
+        time.sleep(0.1)
+
     def off(self):
         if self.qemu.poll() is None:
             self.qemu.terminate()

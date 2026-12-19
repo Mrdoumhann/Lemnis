@@ -2,7 +2,6 @@
 //! started, from the desktop files every desktop reads.
 
 mod entry;
-mod icons;
 mod open;
 mod search;
 
@@ -16,7 +15,7 @@ use std::{
 
 pub use open::{choose, kinds, openers};
 
-use lemnis_pixels::{icon, shelf, Colour, Image};
+use lemnis_pixels::{finder as icons, icon, shelf, Colour, Image};
 
 pub use entry::Entry;
 
@@ -32,6 +31,8 @@ pub struct Places {
     pub language: String,
     /// As in XDG_CURRENT_DESKTOP.
     pub desktop: String,
+    /// The icon theme chosen, by its folder's name.
+    pub icons: String,
 }
 
 impl Places {
@@ -53,6 +54,7 @@ impl Places {
             path: list(var("PATH").unwrap_or_else(|| "/usr/local/bin:/usr/bin".into())),
             language: language.unwrap_or_default(),
             desktop: "Lemnis".into(),
+            icons: lemnis_settings::Settings::read().get("icons"),
         }
     }
 
@@ -85,7 +87,7 @@ impl App {
 
 /// All that can be started, by name.
 pub fn all(places: &Places) -> Vec<App> {
-    let finder = icons::Finder::new(&places.data);
+    let finder = icons::Finder::new(&places.data, &places.icons);
     let mut apps: Vec<App> = entries(places)
         .into_iter()
         .map(|entry| {
@@ -104,7 +106,7 @@ pub struct Pictures(icons::Finder);
 
 impl Pictures {
     pub fn new(places: &Places) -> Self {
-        Self(icons::Finder::new(&places.data))
+        Self(icons::Finder::new(&places.data, &places.icons))
     }
 
     /// The smooth one of a name or a file; `beside` is a folder of the app's
@@ -228,7 +230,7 @@ mod tests {
     use super::*;
 
     fn app(id: &str, text: &str) -> App {
-        let places = Places { data: vec![], config: PathBuf::new(), path: vec![], language: "tr_TR.UTF-8".into(), desktop: "Lemnis".into() };
+        let places = Places { data: vec![], config: PathBuf::new(), path: vec![], language: "tr_TR.UTF-8".into(), desktop: "Lemnis".into(), icons: String::new() };
         let text = format!("[Desktop Entry]\nType=Application\n{text}");
         let entry = Entry::read(id, Path::new("/x.desktop"), &text, &places).unwrap();
         App { entry, icon: Image::new(1, 1), smooth: Image::new(1, 1), colour: 0 }
@@ -293,7 +295,7 @@ mod tests {
         write(shared.join("icons/hicolor/scalable/apps/one.svg"),
             "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='#0000ff'/></svg>");
         write(shared.join("icons/hicolor/scalable/apps/broken.svg"), "<svg");
-        let places = Places { data: vec![own.clone(), shared], config: root.0.clone(), path: vec![], language: String::new(), desktop: "Lemnis".into() };
+        let places = Places { data: vec![own.clone(), shared], config: root.0.clone(), path: vec![], language: String::new(), desktop: "Lemnis".into(), icons: String::new() };
         let apps = all(&places);
         let names: Vec<_> = apps.iter().map(|a| (a.entry.name.as_str(), a.entry.id.as_str())).collect();
         assert_eq!(names, [("My One", "one"), ("Three", "kde-three")]);

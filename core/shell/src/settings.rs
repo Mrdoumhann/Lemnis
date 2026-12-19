@@ -92,6 +92,10 @@ impl Lemnis {
                 screen.set_mice(&now);
             }
         }
+        #[cfg(feature = "screen")]
+        if before.is_some() && other(&["monitor", "mode"]) && !windowed {
+            self.relight();
+        }
         if before.is_some() && other(&["scale"]) && !windowed {
             self.set_scale(scale(&now));
         }

@@ -8,12 +8,15 @@ url=https://github.com/Mrdoumhann/Lemnis
 license=(GPL-3.0-only)
 depends=(libinput mesa pam seatd libxkbcommon wayland systemd dbus
          xdg-desktop-portal xdg-desktop-portal-gtk
-         xwayland-satellite xdg-utils libarchive)
+         xwayland-satellite xdg-utils libarchive papirus-icon-theme)
 backup=(etc/pam.d/lemnis)
 optdepends=('alacritty: a terminal, if there is none yet'
             'wireplumber: the keys for the sound'
             'networkmanager: the network in the settings'
-            'udisks2: disks that are plugged in')
+            'udisks2: disks that are plugged in'
+            'ffmpeg: the length of sounds and videos in Properties'
+            'rclone: servers (sftp, smb, ftp, dav) opened as folders in Files'
+            'fuse3: the same, to mount them')
 options=(!debug !strip)
 
 build() {
